@@ -77,8 +77,8 @@ export class Flight {
     if (this.wing.length && m.type !== 'formation') this.say('任務', `隊友就位：${this.wing.map(w => w.d.call).join('、')}。數字鍵 1–6 下達隊友指令。`, '#cfd8e3');
     if (m.type === 'formation') this.say(this.leader.d.call, `我是領隊${this.leader.d.call}，起飛後到我右後方僚機位置，保持隊形。`, this.leader.d.color);
     this.camQ = this.fm.q.clone(); this.cine = null; app.sound.init(); this.autoNav = false; this.autoLand = null; this.autoTO = false; this.airOnce = false; this.target = null;
-    app.$('#flightHint').innerHTML = S.settings.simple !== false ? '<b>簡易操作</b><br>W / S 爬升・俯衝<br>A / D 左右轉彎（自動壓坡度）<br>Shift 加速・空白鍵 減速<br><b style="color:#7fe3ff">按住 E 自動追擊・瞄準敵機</b><br>N 自動飛往航點・L 自動降落<br>C／F1–F4 切換視角・滾輪縮放<br>按住 Q 看向目標・按住 X 回頭看<br>拖曳滑鼠環顧（放開自動回正）<br>1–6 隊友指令・P 暫停<br>手把：右搖桿環顧、按住 R3 看目標<br>左搖桿飛行、RT 加速、LT 減速<br>按住 A 自動追擊、X 自動航點、十字鍵↓ 自動降落'
-      : '<b>專業操作</b><br>W/S 俯仰・A/D 滾轉・Q/E 方向舵<br>R/F 油門・T 後燃器・G 起落架<br>B 煞車・空白鍵 減速板<br>C／F1–F4 視角・滾輪縮放・Tab 看目標・X 回頭看<br>按住 V 自動追擊・N 自動航點・L 自動降落<br>1–6 隊友指令・M 雷達距離・H 說明・P 暫停';
+    app.$('#flightHint').innerHTML = S.settings.simple !== false ? '<b>簡易操作</b><br>W / S 爬升・俯衝<br>A / D 左右轉彎（自動壓坡度）<br>Shift 加速・空白鍵 減速<br><b style="color:#7fe3ff">按住 E 自動追擊・瞄準敵機</b><br>N 自動飛往航點<br><b style="color:#7fe3ff">L 自動返航降落（任何距離）</b><br>C／F1–F4 切換視角・滾輪縮放<br>按住 Q 看向目標・按住 X 回頭看<br>拖曳滑鼠環顧（放開自動回正）<br>1–6 隊友指令・P 暫停<br>手把：右搖桿環顧、按住 R3 看目標<br>左搖桿飛行、RT 加速、LT 減速<br>按住 A 自動追擊、X 自動航點、十字鍵↓ 自動返航降落'
+      : '<b>專業操作</b><br>W/S 俯仰・A/D 滾轉・Q/E 方向舵<br>R/F 油門・T 後燃器・G 起落架<br>B 煞車・空白鍵 減速板<br>C／F1–F4 視角・滾輪縮放・Tab 看目標・X 回頭看<br>按住 V 自動追擊・N 自動航點・L 自動返航降落<br>1–6 隊友指令・M 雷達距離・H 說明・P 暫停';
   }
   add(o) { this.scene.add(o); this.objs3d.push(o); return o; }
   dispose() { for (const o of this.objs3d) this.scene.remove(o); this.smoke.dispose(this.scene); this.fire.dispose(this.scene); this.grey.dispose(this.scene); for (const r of this.trails) this.scene.remove(r.mesh); this.app.sound.engine(0, 0, false, false, false); }
@@ -154,6 +154,7 @@ export class Flight {
     const fm = this.fm, W = this.world; const out = Object.assign({}, inp); const gh = Math.max(0, W.groundAt(fm.pos.x, fm.pos.z).h), agl = fm.pos.y - gh;
     const manual = Math.abs(inp.pitch) > .35 || Math.abs(inp.roll) > .35;
     if ((this.autoNav || this.autoLand) && manual && !fm.onGround) { this.autoNav = false; this.autoLand = null; this.bannerMsg('自動駕駛解除', '已交回手動操控', 1000); }
+    if (fm.onGround && this.airOnce && fm.speed < 3 && !this.over && this.oi < this.obj.length) { this.airOnce = false; this.autoLand = null; this.bannerMsg('已停妥', '任務尚未完成：按 W 再次起飛', 2500); }
     if (simple && fm.onGround && !this.airOnce && !this.autoTO && !this.over && (inp.pitch > .3 || inp.boost || inp.throttle > .1)) { this.autoTO = true; this.say('塔台', '自動起飛：油門全開，到達起飛速度會自動拉起。', '#9fd3ff'); }
     if (this.autoTO) { out.boost = true; out.roll = 0; out.yaw = 0; const a = fm.attitude(); out.pitch = fm.speed > this.jet.fm.stall * 1.22 ? (a.pitch < .2 ? .55 : 0) : 0; if (!fm.onGround && agl > 150) this.autoTO = false; }
     if (!fm.onGround) this.airOnce = true;
@@ -177,7 +178,7 @@ export class Flight {
   autoThrottle(inp) {
     const fm = this.fm; if (this.autoTO) return 1; if (fm.onGround) return 0; if (inp.boost) return 1;
     if (this.autoLand && this.autoLand.flare) return 0;
-    const L = this.autoLand, tgt = L ? (L.phase === 'final' ? (L.along > 9000 ? 130 : L.along > 5000 ? 100 : 81) : 185) : fm.gear ? 95 : inp.slow ? 125 : this.chasing ? 290 : 240;
+    const L = this.autoLand, tgt = L ? L.phase === 'cruise' ? 245 : (L.phase === 'final' ? (L.along > 9000 ? 130 : L.along > 5000 ? 100 : 81) : 185) : fm.gear ? 95 : inp.slow ? 125 : this.chasing ? 290 : 240;
     const e = tgt - fm.speed; this.thrI = Math.max(-.3, Math.min(.3, (this.thrI || 0) + e * .002)); return Math.max(.02, Math.min(.9, .42 + e * .035 + this.thrI));
   }
   steerTo(tp, alt, nav) {
@@ -194,18 +195,47 @@ export class Flight {
   toggleAutoLand(quiet) {
     const fm = this.fm; if (this.autoLand && !quiet) { this.autoLand = null; this.bannerMsg('自動降落 關閉', '', 1000); return; }
     if (fm.onGround) { this.bannerMsg('起飛後才能使用自動降落', '', 1200); return; }
-    let best = null; for (const b of Object.values(BASES)) for (const sg of [1, -1]) { const dir = V(b.fx * sg, 0, b.fz * sg), thr = V(b.x, 0, b.z).addScaledVector(dir, -1250); const rel = fm.pos.clone().sub(thr); const along = -(rel.x * dir.x + rel.z * dir.z);
-      const d = Math.hypot(rel.x, rel.z); const f = fm.forward; const score = d / 1000 + (along > 2500 ? 0 : 8) + (1 - (f.x * dir.x + f.z * dir.z)) * 4; if (d < 45000 && (!best || score < best.score)) best = { b, sg, score }; }
-    if (!best) { if (!quiet) this.bannerMsg('附近 45 公里內沒有基地', '先按 N 自動飛回基地附近，靠近後會自動接手降落', 2200); return; }
-    this.autoNav = false; this.autoLand = { b: best.b, sg: best.sg, phase: 'join' }; const rw = String(Math.round(((best.b.hdg + (best.sg < 0 ? 180 : 0)) % 360 || 360) / 10)).padStart(2, '0');
-    this.say('塔台', `${best.b.name.replace('基地', '')}塔台：收到，引導你進入跑道 ${rw} 五邊，自動降落。`, '#9fd3ff');
+    const lo = this.obj[this.oi]; const best = this.chooseRunway(fm.pos, fm.forward.clone());
+    const iaf = V(best.b.x, 0, best.b.z).addScaledVector(V(best.b.fx * best.sg, 0, best.b.fz * best.sg), -15300); const far = Math.hypot(iaf.x - fm.pos.x, iaf.z - fm.pos.z) > 15000;
+    this.autoNav = false; this.autoLand = { b: best.b, sg: best.sg, phase: far ? 'cruise' : 'join' }; const rw = String(Math.round(((best.b.hdg + (best.sg < 0 ? 180 : 0)) % 360 || 360) / 10)).padStart(2, '0');
+    this.say('塔台', `${best.b.name.replace('基地', '')}塔台：收到，${far ? '自動返航，' : ''}引導你進入跑道 ${rw} 五邊降落。`, '#9fd3ff'); if (!quiet) this.bannerMsg('自動返航降落', `${best.b.name}・跑道 ${rw}`, 1800);
   }
+  // 選跑道：距離、進場方向、五邊下滑道是否被地形擋住
+  chooseRunway(pos, fwd, onlyBase) {
+    let best = null; const tg = Math.tan(3 * D2R);
+    for (const b of onlyBase ? [onlyBase] : Object.values(BASES)) for (const sg of [1, -1]) {
+      const dir = V(b.fx * sg, 0, b.fz * sg), aimP = V(b.x, 0, b.z).addScaledVector(dir, -1300); const rel = pos.clone().sub(aimP); const along = -(rel.x * dir.x + rel.z * dir.z); const d = Math.hypot(rel.x, rel.z);
+      let block = 0; for (let s = 800; s <= 16000; s += 800) { const p = aimP.clone().addScaledVector(dir, -s); const th = Math.max(0, this.world.heightAt(p.x, p.z)); const gs = b.elev + s * tg; if (th > gs - 90) block += th - gs + 90; }
+      const score = d / 1000 + (along > 3000 ? 0 : 5) + (1 - (fwd.x * dir.x + fwd.z * dir.z)) * 3 + block / 25;
+      if (!best || score < best.score) best = { b, sg, score, block };
+    }
+    return best;
+  }
+  // 隊友完整返航降落：進場點 → 五邊下滑道 → 觸地滑跑 → 滑行到滑行道停放
+  wingRTB(w, dt) {
+    const k = w.k, R = w.rtb, b = R.b, W = this.world; const dir = V(b.fx * R.sg, 0, b.fz * R.sg), right = V(-dir.z, 0, dir.x), aimP = V(b.x, 0, b.z).addScaledVector(dir, -1300);
+    const rel = k.pos.clone().sub(aimP); const along = -(rel.x * dir.x + rel.z * dir.z), lat = rel.x * right.x + rel.z * right.z; const tg = Math.tan(3 * D2R); const gy = b.elev + .15 + GEAR_H;
+    if (R.phase === 'appr') { const hold = aimP.clone().addScaledVector(dir, -(13000 + w.i * 3500)); hold.y = b.elev + 700 + w.i * 150; w.status = '返航進場';
+      k.steer(hold, 175, dt, 4.5, W); if (Math.hypot(hold.x - k.pos.x, hold.z - k.pos.z) < 1600) { R.phase = 'final'; this.say(w.d.call, `${w.d.call}，五邊，起落架放下。`, w.d.color); } this.gearVis(w.model, 0); this.flames(w.model, k.thr); return; }
+    if (R.phase === 'final') { w.status = '五邊下滑'; const ta = Math.max(-400, along - 700); const tp = aimP.clone().addScaledVector(dir, -ta); tp.y = gy + Math.max(0, ta) * tg;
+      k.steer(tp, along > 6000 ? 115 : 80, dt, 2.5, null); if (k.pos.y < gy) k.pos.y = gy; this.gearVis(w.model, 1); this.flames(w.model, .3);
+      if ((k.pos.y - gy < 1.2 && along < 400) || along < -900) { R.phase = 'roll'; k.pos.y = gy; } else if (along < -2000) R.phase = 'appr'; return; }
+    if (R.phase === 'parked') { w.status = '已落地'; w.landed = true; this.gearVis(w.model, 1); this.flames(w.model, 0); return; }
+    k.pos.y = gy; let spd = k.vel.length(); w.status = '落地滑行';
+    if (R.phase === 'roll') { spd = Math.max(12, spd - 6 * dt); k.vel.copy(dir).multiplyScalar(spd).addScaledVector(right, -lat * .5); if (spd <= 12.01) R.phase = 'taxi'; }
+    else if (R.phase === 'taxi') { const tl = 152 * (b.fx * dir.x + b.fz * dir.z > 0 ? 1 : -1); const side = Math.max(-9, Math.min(9, (tl - lat) * .4)); k.vel.copy(dir).multiplyScalar(Math.abs(tl - lat) < 4 ? 0 : 6).addScaledVector(right, side);
+      if (Math.abs(tl - lat) < 4) { R.phase = 'parked'; w.landed = true; w.status = '已落地'; this.say(w.d.call, `${w.d.call}已安全落地，滑回停機坪。`, w.d.color); } }
+    if (R.phase !== 'parked') { k.pos.addScaledVector(k.vel, dt); if (k.vel.lengthSq() > .01) k.orient(V(), 1); }
+    this.gearVis(w.model, 1); this.flames(w.model, .1);
+  }
+  startRTB(w, base, sg) { const r = base ? { b: base, sg } : this.chooseRunway(w.k.pos, w.k.vel.clone().normalize()); w.rtb = { b: r.b, sg: r.sg, phase: 'appr' }; w.cmd = 4; }
   landStep() { // 精準自動降落：ILS 式五邊（側向 PD 對正中心線、3° 下滑道、漸進拉平）
     const fm = this.fm, L = this.autoLand, b = L.b; const dir = V(b.fx * L.sg, 0, b.fz * L.sg), right = V(-dir.z, 0, dir.x);
     const aimP = V(b.x, 0, b.z).addScaledVector(dir, -1300); const rel = fm.pos.clone().sub(aimP);
     const along = -(rel.x * dir.x + rel.z * dir.z), lat = rel.x * right.x + rel.z * right.z, latV = fm.vel.x * right.x + fm.vel.z * right.z;
     const f = fm.forward, fh = V(f.x, 0, f.z).normalize(); const course = Math.atan2(fh.x * dir.z - fh.z * dir.x, fh.dot(dir)); const align = fh.dot(dir);
     L.along = along; L.lat = lat;
+    if (L.phase === 'cruise') { const iaf = aimP.clone().addScaledVector(dir, -14000); if (Math.hypot(iaf.x - fm.pos.x, iaf.z - fm.pos.z) < 15000) L.phase = 'join'; else return this.steerTo(iaf, b.elev + 2200); }
     if (L.phase === 'join') {
       const inCone = along > 5000 && along < 22000 && Math.abs(lat) < 500 + along * .08 && align > .8;
       if (inCone) { L.phase = 'final'; this.say('塔台', '已切入五邊，捕獲航向道與下滑道。', '#9fd3ff'); }
@@ -214,6 +244,7 @@ export class Flight {
         else return this.steerTo(along > 9000 && Math.abs(lat) < 6000 ? aimP.clone().addScaledVector(dir, -Math.max(9000, along - 5000)) : iaf, b.elev + 750, true); }
     }
     if (along < -1700 && !fm.onGround) { L.phase = 'join'; this.say('塔台', '重飛，重新進場。', '#9fd3ff'); return this.steerTo(aimP.clone().addScaledVector(dir, 8000), b.elev + 600); }
+    if (along > 2500) { let ta = 0; for (const ts of [2, 4, 6, 9]) ta = Math.max(ta, this.world.heightAt(fm.pos.x + fm.vel.x * ts, fm.pos.z + fm.vel.z * ts)); if (ta > fm.pos.y - 70) { const nb = this.chooseRunway(fm.pos, fm.forward.clone(), b); L.sg = nb.sg; L.phase = 'join'; this.say('塔台', '地形太近，重飛改用另一端跑道。', '#9fd3ff'); return this.steerTo(fm.pos.clone().addScaledVector(fm.vel, 5), fm.pos.y + 600); } }
     if (along < 8000 && !fm.gear) { fm.gear = true; this.bannerMsg('起落架 放下', '', 800); }
     // 側向：期望側向速度 → 坡度
     const wantLatV = Math.max(-25, Math.min(25, -lat * .09)); let roll = (wantLatV - latV) * .055 + course * .25; roll = Math.max(-.6, Math.min(.6, roll));
@@ -251,7 +282,7 @@ export class Flight {
   }
   command(i) {
     if (!this.wing.length) { this.bannerMsg('本次任務沒有隊友', '', 1200); return; }
-    this.cmd = i; for (const w of this.wing) { if (w.lead || w.landed) continue; w.cmd = i; }
+    this.cmd = i; for (const w of this.wing) { if (w.lead || w.landed) continue; if (i !== 4 && w.rtb && (w.rtb.phase === 'appr' || w.rtb.phase === 'final')) w.rtb = null; w.cmd = i; }
     const resp = this.wing.filter(w => !w.lead && !w.landed); if (!resp.length) return;
     const w = resp[(Math.random() * resp.length) | 0]; const sv = w.sv.bond;
     this.say(w.d.call, sv > 60 ? `收到，${COMMANDS[i]}，交給我們。` : `${w.d.call}收到，${COMMANDS[i]}。`, w.d.color);
@@ -261,7 +292,8 @@ export class Flight {
   updateWing(dt) {
     const fm = this.fm, W = this.world; const ref = { pos: fm.pos, q: fm.q, vel: fm.vel };
     for (const w of this.wing) {
-      const k = w.k; if (w.landed) { w.model.visible = false; continue; }
+      const k = w.k; if (w.rtb) { this.wingRTB(w, dt); continue; } if (w.landed) { w.model.visible = false; continue; }
+      if (w.state === 'air' && fm.onGround && this.airOnce && this.touch && !this.touch.crashed) { const sg = this.fm.vel.x * this.touch.base?.fx + this.fm.vel.z * this.touch.base?.fz >= 0 ? 1 : -1; if (this.touch.base) { this.startRTB(w, this.touch.base, sg); if (!this.rtbSaid) { this.rtbSaid = true; this.say(w.d.call, '看到你落地了，我們依序跟進降落。', w.d.color); } continue; } }
       if (w.state === 'wait') { w.status = '跑道待命'; const go = w.lead ? this.t > w.delay : this.started && fm.speed > 15; if (go) { w.delay -= w.lead ? 999 : dt; if (w.lead || w.delay < 0) w.state = 'roll'; } this.gearVis(w.model, 1); continue; }
       if (w.state === 'roll') { w.status = '起飛滑跑'; const f = V(Math.sin(w.hdg), 0, -Math.cos(w.hdg)); let s = k.vel.length() + 8 * dt; k.vel.copy(f).multiplyScalar(s); if (s > 80) k.vel.y = s * .16; k.pos.addScaledVector(k.vel, dt);
         const g = W.groundAt(k.pos.x, k.pos.z); if (k.pos.y < g.h + GEAR_H) k.pos.y = g.h + GEAR_H; k.orient(V(), dt); if (k.pos.y > g.h + 60) { w.state = 'air'; w.gearT = 0; this.say(w.d.call, w.lead ? '領隊離地，在跑道延伸線上等你。' : (w.sv.bond > 70 ? '又跟你一起飛了！' + w.d.lines.join : w.d.lines.join), w.d.color); }
@@ -278,6 +310,7 @@ export class Flight {
         let tg = ags.reduce((a, b) => a.k.pos.distanceTo(k.pos) < b.k.pos.distanceTo(k.pos) ? a : b); const lead = tg.k.pos.clone().addScaledVector(tg.k.vel, 1.2); k.steer(lead, 290, dt, maxG, W); w.status = '交戰中';
         const to = tg.k.pos.clone().sub(k.pos); const dist = to.length(); const fwd = k.vel.clone().normalize(); if (dist < 2600 && fwd.dot(to.normalize()) > Math.cos(12 * D2R)) { w.lockT += dt * (.5 + w.sv.skill); if (w.lockT > 3.2) { w.lockT = 0; this.scoreKill(tg, w); } } else w.lockT = Math.max(0, w.lockT - dt);
         this.flames(w.model, k.thr); continue; }
+      if (cmd === 4 && w.state === 'air') { this.startRTB(w); continue; }
       if (cmd === 4) { const b = Object.values(BASES).reduce((a, c) => Math.hypot(a.x - k.pos.x, a.z - k.pos.z) < Math.hypot(c.x - k.pos.x, c.z - k.pos.z) ? a : c); target = V(b.x, b.elev + 400, b.z); tSpd = 180; w.status = '返航中';
         if (Math.hypot(b.x - k.pos.x, b.z - k.pos.z) < 2500) { w.landed = true; w.status = '已落地'; this.say(w.d.call, `${w.d.call}已在${b.name}落地。`, w.d.color); } k.steer(target, tSpd, dt, maxG, W); this.flames(w.model, k.thr); continue; }
       if (cmd === 2 || cmd === 3) { const o = this.obj[this.oi]; let c = o && (o.p || (o.ships && o.ships[0].g.position)) ? (o.p ? o.p.clone() : o.ships[0].g.position.clone()) : fm.pos.clone().addScaledVector(fm.forward, 4000);
@@ -468,7 +501,7 @@ export class Flight {
       c.strokeStyle = col; c.fillStyle = col; }
     if (this.aggr && this.target && ck && looking) { const cone = this.simple ? 30 : (this.app.save.settings.easy ? 10 : 7); const rr = Math.tan(Math.min(cone, 34) * D2R) / Math.tan(this.cam.fov * D2R / 2) * H / 2; c.beginPath(); c.arc(cx, cy, rr, 0, 7); c.setLineDash([4, 6]); c.stroke(); c.setLineDash([]); }
     // 自動化狀態
-    const auto = this.autoTO ? '自動起飛' : this.chasing ? '自動追擊敵機' : this.autoLand ? `自動降落・${this.autoLand.phase === 'final' ? '五邊下滑道' : '飛往五邊'}` : this.autoNav ? '自動飛往航點' : '';
+    const auto = this.autoTO ? '自動起飛' : this.chasing ? '自動追擊敵機' : this.autoLand ? `自動返航降落・${this.autoLand.b.name.replace('基地', '')}・${{ cruise: '返航中', join: '飛往五邊', final: '五邊下滑道' }[this.autoLand.phase] || '落地滑行'}` : this.autoNav ? '自動飛往航點' : '';
     if (auto) { c.fillStyle = '#7fe3ff'; c.font = `800 ${Math.round(17 * s)}px "Noto Sans TC", sans-serif`; c.fillText(`◆ ${auto}`, cx, cy - R - 62 * s); c.fillStyle = col; }
     if (this.target && !this.chasing && this.simple && Math.floor(this.t * 2) % 2) { c.fillStyle = '#ffb3b3'; c.font = `700 ${Math.round(15 * s)}px "Noto Sans TC", sans-serif`; c.fillText('按住 E（手把 A）自動追擊目標', cx, cy + R + 56 * s); c.fillStyle = col; }
     c.font = `600 ${Math.round(14 * s)}px Rajdhani, "Noto Sans TC", sans-serif`;

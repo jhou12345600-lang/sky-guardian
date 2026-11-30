@@ -1,6 +1,6 @@
 // 鍵盤、滑鼠、手把與飛行搖桿輸入
 export const AXIS_FUNCS = [['roll', '橫滾（左右壓桿）'], ['pitch', '俯仰（前推後拉）'], ['yaw', '方向舵'], ['throttle', '油門'], ['lookX', '視角左右'], ['lookY', '視角上下']];
-export const BTN_FUNCS = [['gear', '起落架'], ['camera', '切換視角'], ['brake', '煞車（按住）'], ['airbrake', '減速板（按住）'], ['thrUp', '油門加'], ['thrDown', '油門減'], ['yawL', '左舵'], ['yawR', '右舵'], ['cmdPrev', '隊友指令上一個'], ['cmdNext', '隊友指令下一個'], ['cmdSend', '送出隊友指令'], ['pause', '暫停選單'], ['look0', '視角回正'], ['lookTarget', '看向目標（按住）'], ['lookBack', '回頭看（按住）'], ['chase', '自動追擊敵機（按住）'], ['autoNav', '自動飛往航點'], ['autoLand', '自動降落']];
+export const BTN_FUNCS = [['gear', '起落架'], ['camera', '切換視角'], ['brake', '煞車（按住）'], ['airbrake', '減速板（按住）'], ['thrUp', '油門加'], ['thrDown', '油門減'], ['yawL', '左舵'], ['yawR', '右舵'], ['cmdPrev', '隊友指令上一個'], ['cmdNext', '隊友指令下一個'], ['cmdSend', '送出隊友指令'], ['pause', '暫停選單'], ['look0', '視角回正'], ['lookTarget', '看向目標（按住）'], ['lookBack', '回頭看（按住）'], ['chase', '自動追擊敵機（按住）'], ['autoNav', '自動飛往航點'], ['autoLand', '自動返航降落']];
 export function defaultPadMap(gp) {
   if (!gp || gp.mapping === 'standard') return { kind: 'gamepad', axes: { roll: { i: 0, inv: false }, pitch: { i: 1, inv: false }, yaw: { i: -1, inv: false }, throttle: { i: -1, inv: false }, lookX: { i: 2, inv: false }, lookY: { i: 3, inv: false } },
     buttons: { gear: 10, camera: 3, brake: 1, airbrake: -1, thrUp: 7, thrDown: 6, yawL: -1, yawR: -1, cmdPrev: 4, cmdNext: 5, cmdSend: 12, pause: 9, look0: -1, lookTarget: 11, lookBack: -1, chase: 0, autoNav: 2, autoLand: 13 } };
