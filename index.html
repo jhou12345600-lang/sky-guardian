@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>蒼穹守望：台灣空軍</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE 莊重、俐落的軍事模擬；IDEA 空軍作戰室與座艙玻璃；PICTURE 即時 3D 場景本身；COLOUR 深海軍藍玻璃面板＋天藍高亮＋HUD 綠；TYPE Noto Sans TC + Rajdhani 數字 */
+:root{color-scheme:dark;--ink:#eef4fb;--mute:#9fb2c6;--glass:rgba(8,22,42,.72);--glass2:rgba(10,30,58,.86);--line:rgba(140,190,255,.22);--blue:#2f8cff;--sky:#5dd6ff;--gold:#e8c16a;--red:#ff5a4f;--hud:#58ff99}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:#050b14;color:var(--ink);font:16px/1.5 "Noto Sans TC",system-ui,sans-serif;overflow:hidden;user-select:none}
+canvas#gl,canvas#hud{position:fixed;inset:0;width:100%;height:100%;display:block}
+canvas#hud{pointer-events:none}
+.screen{position:fixed;inset:0;display:none}.screen.on{display:block}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
+button:focus-visible,.focus{outline:2px solid var(--sky);outline-offset:2px}
+.num{font-family:Rajdhani,sans-serif;font-weight:700;letter-spacing:.02em}
+.glass{background:var(--glass);border:1px solid var(--line);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-radius:10px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 22px;border-radius:8px;background:linear-gradient(180deg,#3a9bff,#1c64d6);font-weight:700;box-shadow:0 4px 18px rgba(30,110,255,.35)}
+.btn.ghost{background:rgba(255,255,255,.06);border:1px solid var(--line);box-shadow:none}
+.btn:hover{filter:brightness(1.12)}
+.muted{color:var(--mute)}
+h2{font-size:28px;margin:0 0 4px;font-weight:900;letter-spacing:.02em}
+h3{font-size:17px;margin:0 0 10px}
+/* 載入 */
+#loading{place-items:center;background:radial-gradient(ellipse at 50% 30%,#123566,#050b14 70%)}
+#loading.on{display:grid}
+.load{width:min(520px,86vw);text-align:center}
+.bar{height:6px;background:rgba(255,255,255,.1);border-radius:3px;overflow:hidden;margin:26px 0 10px}.bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--blue),var(--sky));transition:width .3s}
+/* 品牌 */
+.brand{display:flex;align-items:center;gap:14px}
+.brand svg{width:92px;height:92px;flex:none;filter:drop-shadow(0 4px 10px rgba(0,0,0,.5))}
+.brand .t1{font-size:clamp(40px,5vw,62px);font-weight:900;line-height:1;letter-spacing:.06em;text-shadow:0 3px 18px rgba(0,30,80,.7)}
+.brand .t2{font-size:20px;font-weight:700;letter-spacing:.3em;margin-top:6px}
+.brand .t3{font-family:Rajdhani;font-weight:600;font-size:15px;color:#cfe3ff;letter-spacing:.08em}
+/* 主選單 */
+#menu .brand{position:absolute;left:4vw;top:5vh}
+#menu .vign{position:absolute;inset:0;background:linear-gradient(90deg,rgba(3,10,22,.82),rgba(3,10,22,.25) 45%,transparent 70%),linear-gradient(0deg,rgba(3,10,22,.6),transparent 30%);pointer-events:none}
+.mainnav{position:absolute;left:4vw;top:calc(5vh + 150px);width:min(380px,80vw);display:flex;flex-direction:column;gap:6px}
+.mainnav button{display:flex;align-items:center;gap:14px;min-height:50px;padding:0 18px;border-radius:6px;background:rgba(8,22,42,.55);border:1px solid transparent;font-size:18px;font-weight:500;text-align:left;transition:background .15s}
+.mainnav button svg{width:22px;height:22px;flex:none;opacity:.9}
+.mainnav button:hover,.mainnav button.focus{background:linear-gradient(90deg,rgba(47,140,255,.95),rgba(47,140,255,.25));border-color:rgba(140,200,255,.5);outline:0}
+.pilotCard{position:absolute;right:3vw;top:4vh;min-width:250px;padding:12px 16px;display:flex;gap:12px;align-items:center}
+.pilotCard .rk{font-size:13px;color:var(--gold)}
+.pbar{height:5px;background:rgba(255,255,255,.12);border-radius:3px;margin-top:6px;overflow:hidden}.pbar i{display:block;height:100%;background:var(--sky)}
+.news{position:absolute;right:3vw;bottom:9vh;width:min(330px,40vw);padding:14px 16px}
+.news li{margin:0 0 8px;font-size:14px;color:#d9e6f5}.news ul{padding-left:18px;margin:0}
+.foot{position:absolute;right:3vw;bottom:3vh;display:flex;gap:18px;font-size:14px;color:#cfe0f5}
+.key{display:inline-grid;place-items:center;min-width:24px;height:24px;padding:0 6px;border-radius:5px;background:rgba(255,255,255,.14);font-family:Rajdhani;font-weight:700;font-size:13px;margin-right:4px}
+/* 面板式畫面 */
+.page{position:absolute;inset:0;background:linear-gradient(180deg,rgba(3,10,22,.55),rgba(3,10,22,.85));overflow:auto;padding:clamp(18px,3vw,40px)}
+.topbar{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:18px}
+.grid2{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:18px}
+@media(max-width:900px){.grid2{grid-template-columns:minmax(0,1fr)}}
+.card{padding:18px}
+label.f{display:block;margin:0 0 12px}label.f span{display:block;font-size:13px;color:var(--mute);margin-bottom:4px}
+input[type=text],select{width:100%;min-height:44px;padding:8px 12px;border-radius:8px;border:1px solid var(--line);background:rgba(0,0,0,.35);color:var(--ink);font:inherit;font-size:16px}
+input[type=range]{width:100%}
+/* 選機 */
+#select .page{background:linear-gradient(0deg,rgba(3,10,22,.92),rgba(3,10,22,.0) 48%),linear-gradient(90deg,rgba(3,10,22,.75),transparent 40%)}
+.jetInfo{position:absolute;left:clamp(18px,3vw,40px);top:110px;width:min(400px,86vw);padding:18px}
+.stat{display:grid;grid-template-columns:52px minmax(0,1fr) 34px;align-items:center;gap:10px;margin:7px 0;font-size:14px}
+.stat .pbar{margin:0;height:7px}.stat .pbar i{background:linear-gradient(90deg,var(--blue),var(--sky))}
+.jets{position:absolute;left:50%;transform:translateX(-50%);bottom:84px;display:flex;gap:14px;width:min(900px,94vw)}
+.jets button{flex:1;padding:14px 16px;text-align:left;border-radius:10px;background:var(--glass);border:1px solid var(--line);min-height:96px}
+.jets button.sel{border-color:var(--sky);box-shadow:0 0 0 1px var(--sky),0 0 26px rgba(93,214,255,.35);background:var(--glass2)}
+.jets b{display:block;font-size:19px}.jets small{color:var(--mute)}
+.selActions{position:absolute;left:50%;transform:translateX(-50%);bottom:22px;display:flex;gap:12px}
+/* 地圖 */
+#map{pointer-events:none}#map .left,#map .side{pointer-events:auto}
+#select .page{pointer-events:none}#select .jetInfo,#select .jets,#select .selActions{pointer-events:auto}
+#map .side{position:absolute;right:clamp(12px,2vw,28px);top:clamp(12px,2vw,24px);bottom:clamp(12px,2vw,24px);width:min(390px,92vw);padding:16px;display:flex;flex-direction:column;gap:10px;overflow:auto}
+#map .left{position:absolute;left:clamp(12px,2vw,28px);top:clamp(12px,2vw,24px);width:min(300px,60vw);padding:14px 16px}
+.mlist button{display:block;width:100%;text-align:left;padding:12px 14px;border-radius:8px;background:rgba(255,255,255,.04);border:1px solid var(--line);margin-bottom:8px}
+.mlist button.sel{border-color:var(--sky);background:rgba(47,140,255,.2)}
+.mlist .tt{display:flex;justify-content:space-between;gap:8px;font-weight:700}.mlist .meta{font-size:13px;color:var(--mute)}
+.tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:20px;background:rgba(255,255,255,.1);margin-right:4px}
+.tag.chk{background:var(--gold);color:#1b1300;font-weight:700}
+#countryTip{position:fixed;pointer-events:none;padding:4px 10px;border-radius:6px;background:rgba(0,0,0,.75);font-size:14px;display:none;z-index:5}
+.glabel{position:fixed;pointer-events:none;font-size:12px;white-space:nowrap;transform:translate(-50%,-140%);padding:2px 8px;border-radius:10px;background:rgba(5,15,30,.75);border:1px solid var(--line)}
+.glabel.lock{color:#9aa}.glabel.tw{border-color:var(--sky);color:#fff;font-weight:700}
+/* 任務簡報 */
+.wm{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px}
+.wm button{text-align:left;padding:12px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.04)}
+.wm button.sel{border-color:var(--sky);background:rgba(47,140,255,.18)}
+.wm .nm{font-weight:700;font-size:17px}.wm i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px}
+.kv{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 14px;font-size:15px}.kv dt{color:var(--mute)}.kv dd{margin:0}
+ol.obj{margin:6px 0 0;padding-left:22px}ol.obj li{margin:3px 0}
+/* 飛行中 */
+#flightUI{pointer-events:none}
+.mbox{position:absolute;left:18px;top:16px;width:min(340px,44vw);padding:10px 14px;background:rgba(4,14,28,.55);border-left:3px solid var(--sky);border-radius:4px}
+.mbox b{font-size:15px}.mbox ul{margin:6px 0 0;padding:0;list-style:none;font-size:13px}.mbox li{padding:2px 0 2px 18px;position:relative;color:#b7c7d8}
+.mbox li::before{content:"";position:absolute;left:2px;top:9px;width:8px;height:8px;border:1px solid #7f93a8;border-radius:2px}
+.mbox li.cur{color:#fff;font-weight:700}.mbox li.cur::before{border-color:var(--sky);background:var(--sky)}
+.mbox li.done{color:#6f8a77;text-decoration:line-through}.mbox li.done::before{background:var(--hud);border-color:var(--hud)}
+#radioLog{position:absolute;left:18px;top:calc(50% - 60px);width:min(420px,50vw);font-size:14px}
+#radioLog div{background:rgba(4,14,28,.6);padding:5px 10px;border-radius:4px;margin-bottom:4px}#radioLog b{margin-right:8px}
+#wingList{position:absolute;left:18px;bottom:18px;width:min(300px,44vw);font-size:13px;background:rgba(4,14,28,.55);border-radius:6px;padding:8px 10px}
+#wingList div{display:grid;grid-template-columns:12px 44px minmax(0,1fr) auto;gap:6px;align-items:center;padding:2px 0}#wingList i{width:9px;height:9px;border-radius:50%}#wingList div.muted{display:block}#wingList small{color:var(--mute)}
+#radar{position:absolute;right:16px;top:16px;width:210px;height:210px;border-radius:50%;border:1px solid rgba(90,255,160,.35);box-shadow:0 0 20px rgba(0,0,0,.4)}
+#cmdBar{position:absolute;left:50%;transform:translateX(-50%);bottom:16px;display:flex;gap:4px;flex-wrap:wrap;justify-content:center;max-width:60vw;font-size:13px}
+#cmdBar span{background:rgba(4,14,28,.6);padding:4px 10px;border-radius:4px;color:#c3d3e3}#cmdBar span.on{background:rgba(47,140,255,.85);color:#fff}
+#viewTag{position:absolute;right:18px;bottom:18px;font-size:13px;background:rgba(4,14,28,.55);padding:4px 10px;border-radius:4px}
+#flightHint{position:absolute;right:16px;top:240px;width:230px;font-size:12.5px;background:rgba(4,14,28,.6);border-radius:6px;padding:8px 10px;transition:opacity .6s;line-height:1.8}
+#banner{position:fixed;left:50%;top:20vh;transform:translateX(-50%);text-align:center;pointer-events:none;opacity:0;transition:opacity .3s;text-shadow:0 2px 12px rgba(0,0,0,.8);z-index:8}
+#banner b{display:block;font-size:clamp(28px,4vw,44px);font-weight:900;letter-spacing:.08em}#banner span{font-size:17px;color:#d8e6f5}
+/* 結算 */
+.scores{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:14px 0}
+.scores>div{padding:12px;border-radius:10px;background:rgba(255,255,255,.05);border:1px solid var(--line)}
+.scores .v{font-size:34px;line-height:1.1}.scores small{color:var(--mute)}
+.big{font-size:56px;line-height:1}
+.req{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;font-size:14px;align-items:center}
+.req .ok{color:var(--hud)}.req .no{color:#ffb4a8}
+.ladder{display:flex;flex-direction:column-reverse;gap:6px}
+.ladder>div{display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:10px;align-items:center;padding:8px 12px;border-radius:8px;background:rgba(255,255,255,.04);border:1px solid transparent}
+.ladder>div.cur{border-color:var(--gold);background:rgba(232,193,106,.12)}.ladder>div.past{opacity:.6}
+.ladder .n{font-family:Rajdhani;font-weight:700;font-size:20px;color:var(--gold)}
+table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left}th{color:var(--mute);font-weight:500}td.r,th.r{text-align:right}
+.axrow{display:grid;grid-template-columns:150px 110px 70px minmax(0,1fr) 70px;gap:8px;align-items:center;margin:6px 0;font-size:14px}
+.axrow .pbar{height:8px;margin:0;position:relative}.axrow .pbar i{position:absolute;left:50%;top:0;bottom:0;background:var(--sky)}
+.btrow{display:grid;grid-template-columns:150px 90px 90px;gap:8px;align-items:center;margin:4px 0;font-size:14px}
+.slot{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;padding:12px 14px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.04);margin-bottom:10px}
+.slot b{font-size:16px}.slot .acts{display:flex;gap:6px;flex-wrap:wrap}.slot .btn{min-height:38px;padding:0 14px}
+.modal{position:fixed;inset:0;display:none;place-items:center;background:rgba(0,0,0,.6);z-index:10}.modal.on{display:grid}
+@media(max-width:700px){.mainnav{top:150px}.brand svg{width:64px;height:64px}.news{display:none}#radar{width:150px;height:150px}#flightHint{display:none}}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<canvas id="hud"></canvas>
+<svg width="0" height="0" style="position:absolute"><defs>
+<symbol id="emblem" viewBox="0 0 200 200">
+<g fill="#dfe6ee" stroke="#8b99a8" stroke-width="1.5"><path d="M86 112 C60 108 30 96 6 70 C26 78 46 82 60 82 C40 74 24 62 14 46 C34 58 54 64 70 66 C56 56 46 44 40 30 C58 46 74 54 88 58Z"/><path d="M114 112 C140 108 170 96 194 70 C174 78 154 82 140 82 C160 74 176 62 186 46 C166 58 146 64 130 66 C144 56 154 44 160 30 C142 46 126 54 112 58Z"/></g>
+<circle cx="100" cy="92" r="44" fill="#1b3d8f" stroke="#d9b65c" stroke-width="5"/><polygon fill="#fff" points="100.0,54.0 104.9,73.6 119.0,59.1 113.4,78.6 132.9,73.0 118.4,87.1 138.0,92.0 118.4,96.9 132.9,111.0 113.4,105.4 119.0,124.9 104.9,110.4 100.0,130.0 95.1,110.4 81.0,124.9 86.6,105.4 67.1,111.0 81.6,96.9 62.0,92.0 81.6,87.1 67.1,73.0 86.6,78.6 81.0,59.1 95.1,73.6"/>
+<circle cx="100" cy="92" r="17" fill="#fff"/><circle cx="100" cy="92" r="20" fill="none" stroke="#1b3d8f" stroke-width="3"/>
+<path d="M60 150 Q100 175 140 150" fill="none" stroke="#d9b65c" stroke-width="6"/><path d="M70 160 Q100 180 130 160" fill="none" stroke="#b58f3a" stroke-width="4"/>
+</symbol></defs></svg>
+
+<div id="loading" class="screen on"><div class="load">
+<div class="brand" style="justify-content:center"><svg><use href="#emblem"/></svg><div style="text-align:left"><div class="t1">蒼穹守望</div><div class="t2">— 台灣空軍 —</div><div class="t3">SKY GUARDIAN : TAIWAN AIR FORCE</div></div></div>
+<div class="bar"><i id="loadBar"></i></div><div id="loadTxt" class="muted">準備中…</div>
+<p class="muted" style="font-size:13px;margin-top:24px">建議使用電腦版 Chrome / Edge，支援 Xbox / PlayStation 手把與 USB 飛行搖桿。</p></div></div>
+
+<div id="menu" class="screen"><div class="vign"></div>
+<div class="brand"><svg><use href="#emblem"/></svg><div><div class="t1">蒼穹守望</div><div class="t2">— 台灣空軍 —</div><div class="t3">SKY GUARDIAN : TAIWAN AIR FORCE</div></div></div>
+<nav class="mainnav" id="mainnav">
+<button data-go="career-start"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4l13 8-13 8z"/></svg><span id="startLabel">開始生涯</span></button>
+<button data-go="select"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l2 7 8 3-8 1-2 9-2-9-8-1 8-3z"/></svg>選擇戰機</button>
+<button data-go="saves"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 3h11l3 3v15H5z"/><path d="M8 3v6h8V3M8 21v-7h8v7"/></svg>存檔／讀檔</button>
+<button data-go="career"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-5 15-5 16 0"/></svg>飛行員職涯</button>
+<button data-go="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>遊戲設定</button>
+<button data-go="controls"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="7" width="20" height="11" rx="5"/><path d="M7 11v3M5.5 12.5h3"/><circle cx="16" cy="11.5" r="1"/><circle cx="18" cy="13.5" r="1"/></svg>控制設定（支援搖桿）</button>
+<button data-go="quit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v9M6.3 6.3a8 8 0 1 0 11.4 0"/></svg>結束遊戲</button>
+</nav>
+<div class="pilotCard glass" id="pilotCard"></div>
+<aside class="news glass"><h3>基地公告</h3><ul>
+<li>新功能：簡易操作（自動油門、自動起降）與自動瞄準敵機，按住 E 或手把 A 自動追擊。</li><li>第一階段開放：三種戰機、六座空軍基地、起降與巡邏任務、NPC 編隊。</li>
+<li>升階非常緩慢：每一階需完成 8～15 次任務並通過考核飛行。</li>
+<li>國際交流訓練將於後續階段開放，可在世界地圖預覽盟國訓練場。</li></ul></aside>
+<div class="foot"><span><span class="key">↑↓</span>選擇</span><span><span class="key">Enter</span><span class="key">A</span>確定</span><span><span class="key">Esc</span><span class="key">B</span>返回</span></div>
+</div>
+
+<div id="profile" class="screen"><div class="page"><div class="topbar"><div><h2>飛行員資料</h2><div class="muted">建立你的飛行員檔案，從飛行學員開始。</div></div></div>
+<div class="grid2"><div class="card glass">
+<label class="f"><span>姓名</span><input type="text" id="pName" maxlength="12" placeholder="例如：周昱廷"></label>
+<label class="f"><span>呼號（無線電代號）</span><input type="text" id="pCall" maxlength="10" placeholder="例如：雷霆"></label>
+<label class="f"><span>操作方式（可隨時在設定變更）</span><select id="pMode"><option value="simple">簡易操作（推薦）：自動油門、自動起飛降落、自動瞄準敵機</option><option value="pro">專業操作：自己管油門、起落架、滾轉與方向舵</option></select></label>
+<label class="f"><span>飛行難度</span><select id="pDiff"><option value="easy">一般：失速保護、自動協調轉彎、寬鬆落地判定</option><option value="sim">擬真：無失速保護、更嚴格的落地與 G 限</option></select></label>
+<div style="display:flex;gap:10px;margin-top:16px"><button class="btn" id="pSave">建立檔案並選擇戰機</button><button class="btn ghost" data-back>返回</button></div>
+</div><div class="card glass"><h3>職涯十階</h3><div class="ladder" id="pLadder"></div></div></div></div></div>
+
+<div id="select" class="screen"><div class="page" style="overflow:hidden">
+<div class="topbar"><div><h2>戰機選擇</h2><div class="muted">三種台灣主力戰機開局即可選擇，拖曳畫面可旋轉觀看。</div></div></div>
+<div class="jetInfo glass" id="jetInfo"></div>
+<div class="jets" id="jetCards"></div>
+<div class="selActions"><button class="btn" id="jetOk">確認選擇</button><button class="btn ghost" data-back>返回</button></div>
+</div></div>
+
+<div id="map" class="screen">
+<div class="left glass"><h3 style="margin-bottom:4px">世界地圖</h3><div class="muted" style="font-size:13px">拖曳旋轉地球、滾輪縮放；滑過任一國家顯示名稱。台灣為本階段可飛行區域。</div>
+<div style="margin-top:10px;font-size:14px" id="mapLegend"></div></div>
+<div class="side glass"><div><h3 style="margin:0">任務中心</h3><div class="muted" style="font-size:13px" id="dayLbl"></div></div>
+<div class="mlist" id="mList"></div><div id="mDetail"></div>
+<div style="display:flex;gap:10px;margin-top:auto"><button class="btn" id="mAccept">接受任務</button><button class="btn ghost" data-back>主選單</button></div></div>
+<div id="countryTip"></div><div id="gLabels"></div>
+</div>
+
+<div id="brief" class="screen"><div class="page"><div class="topbar"><div><h2 id="bTitle"></h2><div class="muted" id="bSub"></div></div></div>
+<div class="grid2"><div class="card glass"><h3>任務簡報</h3><p id="bDesc" style="margin-top:0"></p><dl class="kv" id="bKV"></dl><h3 style="margin-top:16px">任務目標</h3><ol class="obj" id="bObj"></ol></div>
+<div class="card glass"><h3>編隊隊友 <span class="muted" style="font-weight:400;font-size:13px" id="bWingHint"></span></h3><div class="wm" id="bWing"></div>
+<div style="display:flex;gap:10px;margin-top:18px;flex-wrap:wrap"><button class="btn" id="bGo">出勤起飛</button><button class="btn ghost" id="bBack">返回任務中心</button></div>
+<p class="muted" style="font-size:13px;margin-bottom:0" id="bKeys"></p></div></div></div></div>
+
+<div id="flightUI" class="screen">
+<div class="mbox"><b id="mTitle"></b><ul id="mObj"></ul></div>
+<div id="radioLog"></div><div id="wingList"></div><canvas id="radar" width="420" height="420"></canvas>
+<div id="cmdBar"></div><div id="viewTag"></div>
+<div id="flightHint"><b>操作</b><br>W/S 俯仰・A/D 滾轉・Q/E 方向舵<br>R/F 油門・T 後燃器・G 起落架<br>B 煞車・空白鍵 減速板・C 視角<br>1–6 隊友指令・M 雷達距離・H 說明・P 暫停<br>手把：左搖桿飛行、RT/LT 油門、右搖桿看四周</div>
+</div>
+
+<div id="pause" class="screen"><div class="page" style="display:grid;place-items:center"><div class="glass card" style="width:min(380px,90vw);text-align:center">
+<h2>暫停</h2><p class="muted" id="pauseInfo"></p><div style="display:flex;flex-direction:column;gap:10px">
+<button class="btn" id="pResume">繼續飛行</button><button class="btn ghost" id="pRestart">重新開始任務</button><button class="btn ghost" id="pAbort">放棄任務（記為失敗）</button><button class="btn ghost" id="pSaves">存檔／讀檔</button><button class="btn ghost" id="pSet">設定</button></div></div></div></div>
+
+<div id="debrief" class="screen"><div class="page"><div class="topbar"><div><h2 id="dTitle"></h2><div class="muted" id="dSub"></div></div><div class="big num" id="dTotal"></div></div>
+<div class="grid2"><div class="card glass"><h3>飛行表現報告</h3><div class="scores" id="dScores"></div><div id="dNotes" style="font-size:14px"></div></div>
+<div class="card glass"><h3>職涯進度</h3><div id="dCareer"></div><div style="display:flex;gap:10px;margin-top:18px;flex-wrap:wrap"><button class="btn" id="dNext">回任務中心</button><button class="btn ghost" id="dRetry">再飛一次</button></div></div></div></div></div>
+
+<div id="career" class="screen"><div class="page"><div class="topbar"><div><h2>飛行員職涯</h2><div class="muted" id="cSub"></div></div><button class="btn ghost" data-back>返回</button></div>
+<div class="grid2"><div class="card glass"><h3>升階條件</h3><div id="cReq"></div><h3 style="margin-top:18px">隊友默契</h3><div id="cNpc"></div></div>
+<div class="card glass"><h3>十階職涯</h3><div class="ladder" id="cLadder"></div><h3 style="margin-top:18px">近期任務紀錄</h3><div style="overflow:auto"><table id="cHist"></table></div></div></div></div></div>
+
+<div id="settings" class="screen"><div class="page"><div class="topbar"><div><h2>遊戲設定</h2></div><button class="btn ghost" data-back>返回</button></div>
+<div class="grid2"><div class="card glass">
+<label class="f"><span>操作方式</span><select id="sMode"><option value="simple">簡易操作（推薦）：自動油門、自動起飛降落、自動瞄準</option><option value="pro">專業操作：完整手動飛行</option></select></label>
+<label class="f"><span>畫質</span><select id="sQ"><option value="high">高（陰影、泛光、全解析度）</option><option value="mid">中（陰影、無泛光）</option><option value="low">低（筆電／內顯）</option></select></label>
+<label class="f"><span>操控難度</span><select id="sDiff"><option value="easy">一般</option><option value="sim">擬真</option></select></label>
+<label class="f"><span>俯仰反向（W 機頭上仰）</span><select id="sInv"><option value="0">否（W 推桿機頭向下，飛行模擬慣例）</option><option value="1">是</option></select></label>
+<label class="f"><span>預設視角</span><select id="sView"><option value="cockpit">駕駛艙視角</option><option value="chase">近距追尾（推薦）</option><option value="far">遠距追尾</option><option value="cine">電影視角</option></select></label>
+<label class="f"><span>視野寬度 <b id="sFovV"></b></span><input type="range" id="sFov" min="55" max="90" step="1"></label>
+<label class="f"><span>鏡頭晃動</span><select id="sShake"><option value="1">開啟</option><option value="0">關閉</option></select></label>
+<label class="f"><span>音量 <b id="sVolV"></b></span><input type="range" id="sVol" min="0" max="1" step="0.05"></label>
+</div><div class="card glass"><h3>存檔</h3><p class="muted" style="margin-top:0;font-size:14px">遊戲進度自動存在這台電腦的瀏覽器中。換電腦或清除瀏覽器資料前，可複製存檔代碼備份。</p>
+<div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn ghost" id="sExport">複製存檔代碼</button><button class="btn ghost" id="sImport">貼上存檔代碼</button><button class="btn ghost" id="sReset">刪除存檔重新開始</button></div>
+<textarea id="sCode" style="width:100%;height:90px;margin-top:10px;background:rgba(0,0,0,.35);color:var(--ink);border:1px solid var(--line);border-radius:8px;display:none"></textarea><div id="sMsg" class="muted" style="font-size:14px;margin-top:6px"></div></div></div></div></div>
+
+<div id="controls" class="screen"><div class="page"><div class="topbar"><div><h2>控制設定</h2><div class="muted">支援 Xbox／PlayStation 手把與 USB 飛行搖桿（HOTAS）。插上後按任一按鈕即可偵測。</div></div><button class="btn ghost" data-back>返回</button></div>
+<div class="grid2"><div class="card glass"><h3 id="padName">尚未偵測到手把或搖桿</h3><div id="axMap"></div><div id="btMap" style="margin-top:14px"></div>
+<div style="display:flex;gap:10px;margin-top:14px"><button class="btn ghost" id="padReset">恢復預設對應</button></div></div>
+<div class="card glass"><h3>簡易操作（預設）</h3><table><tr><th>動作</th><th>鍵盤</th><th>手把</th></tr>
+<tr><td>爬升／俯衝</td><td>W / S</td><td>左搖桿上下</td></tr><tr><td>左右轉彎</td><td>A / D</td><td>左搖桿左右</td></tr><tr><td>加速／減速</td><td>Shift／空白鍵</td><td>RT／LT</td></tr>
+<tr><td><b>自動追擊瞄準敵機</b></td><td>按住 E</td><td>按住 A</td></tr><tr><td>自動飛往航點</td><td>N</td><td>X</td></tr><tr><td>自動降落</td><td>L</td><td>十字鍵 ↓</td></tr>
+<tr><td>切換視角（4 種）</td><td>C 或 F1–F4</td><td>Y</td></tr><tr><td>縮放鏡頭</td><td>滑鼠滾輪</td><td>—</td></tr><tr><td>看向目標</td><td>按住 Q</td><td>按住 R3</td></tr><tr><td>回頭看</td><td>按住 X</td><td>—</td></tr><tr><td>環顧四周</td><td>拖曳滑鼠（放開自動回正）</td><td>右搖桿</td></tr><tr><td>隊友指令</td><td>1–6</td><td>LB／RB 選擇、十字鍵 ↑ 送出</td></tr><tr><td>暫停</td><td>P / Esc</td><td>Start</td></tr></table>
+<p class="muted" style="font-size:13px">簡易操作會自動起飛、收放起落架、控制油門；敵機會自動被選為目標，鎖定圈放寬到 30°。</p>
+<h3 style="margin-top:16px">專業操作</h3><table><tr><th>動作</th><th>按鍵</th></tr>
+<tr><td>俯仰</td><td>W / S 或 ↑ / ↓</td></tr><tr><td>滾轉</td><td>A / D 或 ← / →</td></tr><tr><td>方向舵（地面轉向）</td><td>Q / E</td></tr><tr><td>油門</td><td>R / F（或 Shift、= / -）</td></tr><tr><td>後燃器</td><td>T</td></tr>
+<tr><td>起落架</td><td>G</td></tr><tr><td>煞車／減速板</td><td>B／空白鍵（按住）</td></tr><tr><td>視角切換</td><td>C 或 F1–F4（駕駛艙／近距追尾／遠距追尾／電影）</td></tr><tr><td>環顧四周</td><td>拖曳滑鼠、滾輪縮放、Tab 看目標、X 回頭看</td></tr>
+<tr><td>自動追擊／航點／降落</td><td>按住 V／N／L</td></tr><tr><td>隊友指令</td><td>1 保持編隊・2 跟隨・3 協助巡邏・4 協助搜索・5 返回基地・6 緊急支援</td></tr><tr><td>雷達距離</td><td>M</td></tr><tr><td>暫停</td><td>P / Esc</td></tr></table></div></div></div></div>
+
+<div id="saves" class="screen"><div class="page"><div class="topbar"><div><h2>存檔／讀檔</h2><div class="muted">保存飛行員職涯：階級、飛行時數、任務紀錄、隊友默契與設定。任務中途存檔只會保存職涯進度，不含飛行中的位置。</div></div><button class="btn ghost" data-back>返回</button></div>
+<div class="grid2"><div class="card glass"><h3>存檔欄位</h3><div id="slotList"></div></div>
+<div class="card glass"><h3>存檔檔案</h3><p class="muted" style="margin-top:0;font-size:14px">把存檔下載成檔案，換電腦或給朋友時可以再讀回來。</p>
+<div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn" id="fileSave">下載存檔檔案</button><label class="btn ghost" style="cursor:pointer">讀取存檔檔案<input type="file" id="fileLoad" accept=".json,application/json" hidden></label></div>
+<div id="slotMsg" style="margin-top:12px;font-size:14px;min-height:22px"></div>
+<h3 style="margin-top:18px">自動存檔</h3><p class="muted" style="margin:0;font-size:14px">每次任務結束、變更設定時都會自動存檔，下次打開遊戲會接著玩。</p></div></div></div></div>
+<div id="banner"><b></b><span></span></div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,517 @@
+import * as THREE from 'three';
+import { buildJet, buildTransport, FlightModel, KinAircraft, GEAR_H } from './aircraft.js';
+import { JETS, BASES, NPCS, COMMANDS, MISSION_TYPES, ll2xz } from './data.js';
+
+const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const VIEWN = { cockpit: '駕駛艙視角', chase: '近距追尾', far: '遠距追尾', cine: '電影視角' };
+const KT = 1.94384, FT = 3.28084, D2R = Math.PI / 180;
+export const POI = [['台北 101', 121.565, 25.034, 1800], ['日月潭', 120.91, 23.86, 2800], ['玉山主峰', 120.957, 23.47, 5000], ['雪山', 121.23, 24.38, 4800], ['太魯閣峽谷', 121.6, 24.16, 3200],
+  ['墾丁', 120.8, 21.95, 1500], ['澎湖群島', 119.58, 23.57, 1500], ['綠島', 121.49, 22.66, 1500], ['蘭嶼', 121.55, 22.04, 1500], ['蘇澳港', 121.86, 24.6, 1500], ['台中港', 120.5, 24.29, 1500],
+  ['阿里山', 120.8, 23.51, 3800], ['淡水河口', 121.4, 25.18, 1500], ['高雄港', 120.27, 22.6, 1500], ['花東縱谷', 121.3, 23.3, 2600], ['龜山島', 121.95, 24.84, 1500], ['大安溪口', 120.55, 24.4, 1500]];
+const SHIPS = ['貨櫃船 遠帆號', '漁船 金順發', '科研船 海鷺號', '郵輪 星河號', '貨輪 青鳥號', '漁船 福滿財', '油輪 東昇號'];
+
+function smokeTex(r, g, b) { const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'); const gr = x.createRadialGradient(32, 32, 2, 32, 32, 32);
+  gr.addColorStop(0, `rgba(${r},${g},${b},.9)`); gr.addColorStop(.5, `rgba(${r},${g},${b},.4)`); gr.addColorStop(1, `rgba(${r},${g},${b},0)`); x.fillStyle = gr; x.fillRect(0, 0, 64, 64); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; }
+class Puffs { // 簡易粒子（煙、火）
+  constructor(scene, tex, n, additive = false) { this.items = []; this.g = new THREE.Group(); scene.add(this.g); for (let i = 0; i < n; i++) { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending })); s.visible = false; this.g.add(s); this.items.push({ s, life: 0 }); } this.i = 0; }
+  emit(p, v, size, life, grow = 2) { const it = this.items[this.i++ % this.items.length]; it.s.position.copy(p); it.v = v.clone(); it.size = size; it.grow = grow; it.life = it.max = life; it.s.visible = true; }
+  update(dt) { for (const it of this.items) { if (it.life <= 0) continue; it.life -= dt; const k = 1 - it.life / it.max; it.s.position.addScaledVector(it.v, dt); it.s.scale.setScalar(it.size * (1 + k * it.grow)); it.s.material.opacity = Math.max(0, 1 - k) * .9; if (it.life <= 0) it.s.visible = false; } }
+  dispose(scene) { scene.remove(this.g); }
+}
+class Ribbon { // 翼尖凝結尾
+  constructor(scene, n = 50, w = .5) { this.n = n; this.w = w; this.pts = []; const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 6), 3)); g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 8), 4));
+    const idx = []; for (let i = 0; i < n - 1; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); } g.setIndex(idx);
+    this.mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide })); this.mesh.frustumCulled = false; scene.add(this.mesh); }
+  push(p, up, a) { this.pts.unshift({ p: p.clone(), up: up.clone(), a }); if (this.pts.length > this.n) this.pts.pop(); const P = this.mesh.geometry.attributes.position.array, C = this.mesh.geometry.attributes.color.array;
+    for (let i = 0; i < this.n; i++) { const q = this.pts[Math.min(i, this.pts.length - 1)]; if (!q) continue; const w = this.w * (1 + i * .04); P.set([q.p.x + q.up.x * w, q.p.y + q.up.y * w, q.p.z + q.up.z * w, q.p.x - q.up.x * w, q.p.y - q.up.y * w, q.p.z - q.up.z * w], i * 6);
+      const al = i < this.pts.length ? q.a * (1 - i / this.n) : 0; C.set([1, 1, 1, al, 1, 1, 1, al], i * 8); }
+    this.mesh.geometry.attributes.position.needsUpdate = true; this.mesh.geometry.attributes.color.needsUpdate = true; }
+}
+function buildCockpit(jetId, radarCanvas) {
+  const g = new THREE.Group(); const dark = new THREE.MeshStandardMaterial({ color: 0x23272b, roughness: .85 }), mid = new THREE.MeshStandardMaterial({ color: 0x3a4046, roughness: .7 });
+  const box = (w, h, d, x, y, z, m = dark, rx = 0) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); b.position.set(x, y, z); b.rotation.x = rx; g.add(b); return b; };
+  box(1.0, .34, .32, 0, -.56, -.68, dark, -.3); box(.86, .05, .26, 0, -.36, -.7); box(.26, .22, .9, -.44, -.62, -.05, mid); box(.26, .22, .9, .44, -.62, -.05, mid);
+  const rt = new THREE.CanvasTexture(radarCanvas); rt.colorSpace = THREE.SRGBColorSpace;
+  const pc = document.createElement('canvas'); pc.width = pc.height = 256; const pt = new THREE.CanvasTexture(pc); pt.colorSpace = THREE.SRGBColorSpace;
+  for (const [x, t] of [[-.19, rt], [.19, pt]]) { const m = new THREE.Mesh(new THREE.PlaneGeometry(.2, .2), new THREE.MeshBasicMaterial({ map: t, toneMapped: false })); m.position.set(x, -.5, -.52); m.rotation.x = -.3; g.add(m);
+    box(.23, .23, .02, x, -.502, -.527, mid, -.3); }
+  const glass = new THREE.Mesh(new THREE.PlaneGeometry(.17, .15), new THREE.MeshBasicMaterial({ color: 0x9effd0, transparent: true, opacity: .03, depthWrite: false, toneMapped: false })); glass.position.set(0, -.22, -.6); glass.rotation.x = -.15; g.add(glass);
+  box(.012, .07, .012, -.09, -.29, -.6, mid); box(.012, .07, .012, .09, -.29, -.6, mid);
+  const bow = new THREE.Mesh(new THREE.TorusGeometry(.62, .02, 6, 28, Math.PI), mid); bow.position.set(0, -.3, .15); g.add(bow);
+  if (jetId !== 'f16') { const b2 = new THREE.Mesh(new THREE.TorusGeometry(.5, .025, 6, 24, Math.PI), mid); b2.position.set(0, -.3, -.75); b2.rotation.x = -.5; g.add(b2); }
+  box(.04, .04, 1.6, -.58, -.3, -.2, mid); box(.04, .04, 1.6, .58, -.3, -.2, mid);
+  const stick = new THREE.Mesh(new THREE.CylinderGeometry(.018, .022, .14, 8), mid); stick.position.set(jetId === 'f16' ? .4 : 0, -.55, -.25); g.add(stick);
+  g.userData = { rt, pt, pc }; return g;
+}
+
+export class Flight {
+  constructor(app) { this.app = app; this.scene = app.scene; this.world = app.world; this.cam = app.camera; }
+  start(m) {
+    const app = this.app, W = this.world, S = app.save; this.m = m; this.t = 0; this.over = false; this.endT = -1; this.objs3d = [];
+    this.mode = ['cockpit', 'chase', 'far', 'cine'].includes(S.settings.view) ? S.settings.view : 'chase'; this.zoom = 1; this.fovZ = 1; this.lk = { x: 0, y: 0 }; this.lookEff = this.lk; this.cmd = 0; this.radioLog = []; this.helpT = 25; this.flyT = 0; this.started = false;
+    W.setEnvironment(m.time, m.weather); this.turb = m.weather === 'storm' ? 1 : m.weather === 'cloudy' ? .25 : 0;
+    const jet = this.jet = JETS[S.jet]; const fm = this.fm = new FlightModel(jet.fm, S.settings.easy);
+    const st = W.runwayStart(m.base, 380, 0); fm.place(st.x, st.y + GEAR_H, st.z, st.hdg); app.input.throttle = 0; app.input.absMode = false; app.input.lookX = app.input.lookY = 0;
+    this.model = buildJet(S.jet, { serial: jet.serial }); this.add(this.model);
+    this.cockpit = buildCockpit(S.jet, app.radar); this.cockpit.position.set(...jet.eye); this.model.add(this.cockpit);
+    this.base = BASES[m.base]; this.safety = 100; this.pen = {}; this.formS = []; this.kills = 0; this.events = []; this.touch = null; this.threatT = 0;
+    // 停機坪靜態機
+    for (let i = 0; i < 2; i++) { const p = buildJet(S.jet, { serial: String(+jet.serial + 7 + i), seed: 9 + i }); const b = this.base; const lx = 330, lz = -150 + i * 60;
+      p.position.set(b.x + b.rx * lx - b.fx * lz, b.elev + GEAR_H, b.z + b.rz * lx - b.fz * lz); p.rotation.y = -b.hdg * D2R + Math.PI / 2; this.add(p); }
+    // 隊友
+    this.wing = m.wingmen.map((id, i) => { const d = NPCS.find(n => n.id === id), sv = S.npcs[id]; const model = buildJet(S.jet, { serial: String(+jet.serial + 1 + i), seed: i + 2 }); this.add(model);
+      const lead = m.type === 'formation' && i === 0; const p = W.runwayStart(m.base, lead ? 540 : 380 - 120 * (m.type === 'formation' ? i : i + 1), lead ? 0 : (i % 2 ? 13 : -13));
+      const k = new KinAircraft(model, 0); k.pos.set(p.x, p.y + GEAR_H, p.z); const h = p.hdg * D2R; k.vel.set(Math.sin(h), 0, -Math.cos(h)).multiplyScalar(.1); k.orient(V(), 1);
+      return { d, sv, k, model, i, state: 'wait', delay: lead ? 5 : 4 + i * 3.5, cmd: 0, status: '待命', lead, inForm: true, warnT: 0, lockT: 0, kills: 0, hdg: h, landed: false };
+    });
+    if (m.type === 'formation' && this.wing.length) this.leader = this.wing[0];
+    this.buildObjectives(m);
+    // 信標
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(25, 25, 6000, 12, 1, true), new THREE.MeshBasicMaterial({ color: 0x5dd6ff, transparent: true, opacity: .18, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(400, 8, 8, 48), new THREE.MeshBasicMaterial({ color: 0x5dd6ff, transparent: true, opacity: .55, blending: THREE.AdditiveBlending, depthWrite: false })); ring.rotation.x = Math.PI / 2;
+    this.beacon = new THREE.Group(); this.beacon.add(beam, ring); this.beacon.userData = { beam, ring }; this.add(this.beacon);
+    this.smoke = new Puffs(this.scene, smokeTex(240, 120, 40), 90); this.fire = new Puffs(this.scene, smokeTex(255, 170, 60), 60, true); this.grey = new Puffs(this.scene, smokeTex(70, 70, 72), 90);
+    this.trails = [new Ribbon(this.scene, 45, .35), new Ribbon(this.scene, 45, .35), new Ribbon(this.scene, 70, 1.6)];
+    const twr = this.base.name.replace('基地', '');
+    this.say('塔台', `${twr}塔台：${S.pilot.call}，跑道 ${String(Math.round(this.base.hdg / 10) || 36).padStart(2, '0')} 許可起飛。${m.weather === 'storm' ? '注意強陣風與雷雨。' : m.time === 'night' ? '夜間目視條件，跑道燈已開啟。' : '天氣良好。'}`, '#9fd3ff');
+    if (this.wing.length && m.type !== 'formation') this.say('任務', `隊友就位：${this.wing.map(w => w.d.call).join('、')}。數字鍵 1–6 下達隊友指令。`, '#cfd8e3');
+    if (m.type === 'formation') this.say(this.leader.d.call, `我是領隊${this.leader.d.call}，起飛後到我右後方僚機位置，保持隊形。`, this.leader.d.color);
+    this.camQ = this.fm.q.clone(); this.cine = null; app.sound.init(); this.autoNav = false; this.autoLand = null; this.autoTO = false; this.airOnce = false; this.target = null;
+    app.$('#flightHint').innerHTML = S.settings.simple !== false ? '<b>簡易操作</b><br>W / S 爬升・俯衝<br>A / D 左右轉彎（自動壓坡度）<br>Shift 加速・空白鍵 減速<br><b style="color:#7fe3ff">按住 E 自動追擊・瞄準敵機</b><br>N 自動飛往航點・L 自動降落<br>C／F1–F4 切換視角・滾輪縮放<br>按住 Q 看向目標・按住 X 回頭看<br>拖曳滑鼠環顧（放開自動回正）<br>1–6 隊友指令・P 暫停<br>手把：右搖桿環顧、按住 R3 看目標<br>左搖桿飛行、RT 加速、LT 減速<br>按住 A 自動追擊、X 自動航點、十字鍵↓ 自動降落'
+      : '<b>專業操作</b><br>W/S 俯仰・A/D 滾轉・Q/E 方向舵<br>R/F 油門・T 後燃器・G 起落架<br>B 煞車・空白鍵 減速板<br>C／F1–F4 視角・滾輪縮放・Tab 看目標・X 回頭看<br>按住 V 自動追擊・N 自動航點・L 自動降落<br>1–6 隊友指令・M 雷達距離・H 說明・P 暫停';
+  }
+  add(o) { this.scene.add(o); this.objs3d.push(o); return o; }
+  dispose() { for (const o of this.objs3d) this.scene.remove(o); this.smoke.dispose(this.scene); this.fire.dispose(this.scene); this.grey.dispose(this.scene); for (const r of this.trails) this.scene.remove(r.mesh); this.app.sound.engine(0, 0, false, false, false); }
+  pt(lon, lat, alt) { const p = ll2xz(lon, lat); return V(p.x, Math.max(alt, this.world.heightAt(p.x, p.z) + 900), p.z); }
+  seaPoint() { const b = this.base; const east = b.lon > 121.2; for (let k = 0; k < 40; k++) { const lon = east ? 121.95 + Math.random() * .25 : 119.85 + Math.random() * .25, lat = Math.max(22.3, Math.min(25.1, b.lat + (Math.random() - .5) * .8)); const p = ll2xz(lon, lat); if (this.world.heightAt(p.x, p.z) < -30) return V(p.x, 0, p.z); } const p = ll2xz(east ? 122.1 : 119.9, b.lat); return V(p.x, 0, p.z); }
+  route(n) { const b = this.base; let cand = POI.map(p => ({ n: p[0], v: this.pt(p[1], p[2], p[3]) })).filter(c => Math.hypot(c.v.x - b.x, c.v.z - b.z) < 75000 && Math.hypot(c.v.x - b.x, c.v.z - b.z) > 9000);
+    cand.sort(() => Math.random() - .5); cand = cand.slice(0, n); const out = []; let cur = V(b.x, 0, b.z); while (cand.length) { cand.sort((a, c) => a.v.distanceTo(cur) - c.v.distanceTo(cur)); const c = cand.shift(); out.push(c); cur = c.v; } return out; }
+  buildObjectives(m) {
+    const O = this.obj = [{ k: 'takeoff', text: '起飛並爬升至 150 公尺' }]; const b = this.base;
+    const loc = (u, v, y) => V(b.x + b.fx * u + b.rx * v, b.elev + y, b.z + b.fz * u + b.rz * v);
+    const wps = (list) => list.forEach((w, i) => O.push({ k: 'wp', p: w.v, r: 2500, text: `航點 ${i + 1}：${w.n}` }));
+    const T = m.check ? m.checkType : m.type;
+    if (T === 'pattern') { O.push({ k: 'wp', p: loc(7000, 0, 500), r: 1300, text: '離場邊：跑道延伸 7 公里' }, { k: 'wp', p: loc(7000, 4500, 500), r: 1300, text: '側風邊' }, { k: 'wp', p: loc(-3000, 4500, 500), r: 1300, text: '順風邊' }, { k: 'wp', p: loc(-9500, 0, 520), r: 1100, text: '五邊：對正跑道，放下起落架' }); }
+    else if (T === 'sea') { const c = this.seaPoint(); c.y = 900; O.push({ k: 'wp', p: c.clone(), r: 6000, text: '飛往巡邏海域' });
+      const ships = []; for (let i = 0; i < 3; i++) { let p; for (let k = 0; k < 30; k++) { p = c.clone().add(V((Math.random() - .5) * 12000, 0, (Math.random() - .5) * 12000)); if (this.world.heightAt(p.x, p.z) < -25) break; } ships.push(this.makeShip(p, SHIPS[(Math.random() * SHIPS.length) | 0])); }
+      O.push({ k: 'ident', ships, text: '低空識別船隻' }); }
+    else if (T === 'rescue') { const c = this.seaPoint(); c.y = 1200; const tp = c.clone().add(V((Math.random() - .5) * 8000, 0, (Math.random() - .5) * 8000)); tp.y = 0;
+      O.push({ k: 'wp', p: c, r: 7000, text: '飛往失聯飛機最後位置' }, { k: 'search', p: tp, found: false, orbit: 0, text: '搜尋信號煙' }); this.rescue = tp; this.makeRaft(tp); }
+    else if (T === 'drill') { const c = this.seaPoint(); c.y = 5500; O.push({ k: 'wp', p: c, r: 5000, text: '進入海上訓練空域' }, { k: 'drill', n: m.check ? 1 : Math.min(3, 1 + Math.floor((this.app.save.rank) / 3)), text: '空戰演習：鎖定判定' }); }
+    else if (T === 'escort') { const dests = Object.values(BASES).filter(x => x.id !== b.id).sort((a, c) => Math.hypot(c.x - b.x, c.z - b.z) - Math.hypot(a.x - b.x, a.z - b.z)); const d = dests[0];
+      const start = loc(9000, 0, 1800); const tr = buildTransport(); this.add(tr); const k = new KinAircraft(tr, 140); k.pos.copy(start); k.vel.set(b.fx, 0, b.fz).multiplyScalar(140); this.transport = { k, dest: d, lost: 0, joined: false, done: false };
+      O.push({ k: 'escort', text: `與運輸機會合，護送至${d.name}` }); }
+    else if (T === 'formation') { const r = this.route(2); this.leaderRoute = r.map(x => x.v); O.push({ k: 'formhold', need: 75, t: 0, text: '保持在領隊右後方僚機位置' }); }
+    else { const n = T === 'patrol' ? 3 : 2; wps(this.route(m.check ? 2 : n)); if (m.check && this.app.save.rank >= 3) { const c = this.seaPoint(); c.y = 5000; O.push({ k: 'wp', p: c, r: 5000, text: '考核：進入訓練空域' }, { k: 'drill', n: 1, text: '考核：模擬空戰' }); } }
+    O.push({ k: 'land', text: '返場降落（任一基地跑道）' }); this.oi = 0;
+  }
+  makeShip(p, name) { const g = new THREE.Group(); const big = !name.startsWith('漁船'); const L = big ? 140 + Math.random() * 80 : 28, Wd = big ? 22 : 7;
+    const hull = new THREE.Mesh(new THREE.BoxGeometry(Wd, big ? 12 : 4, L), new THREE.MeshStandardMaterial({ color: big ? 0x7a2a22 : 0x2f6fa8, roughness: .7 })); hull.position.y = big ? 3 : 1; g.add(hull);
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(Wd * .9, big ? 2 : 1.5, L * .95), new THREE.MeshStandardMaterial({ color: big ? 0x3d4a4f : 0xe8e8e8 })); deck.position.y = big ? 9.5 : 3.6; g.add(deck);
+    const br = new THREE.Mesh(new THREE.BoxGeometry(Wd * .8, big ? 14 : 4, big ? 16 : 6), new THREE.MeshStandardMaterial({ color: 0xf0f0ec })); br.position.set(0, big ? 17 : 5.5, L * .35); g.add(br);
+    if (big) for (let i = 0; i < 6; i++) { const c = new THREE.Mesh(new THREE.BoxGeometry(Wd * .85, 8, 13), new THREE.MeshStandardMaterial({ color: [0x2b6cb0, 0xc0392b, 0x27ae60, 0xd68910][i % 4] })); c.position.set(0, 14, -L * .35 + i * 15); g.add(c); }
+    const wake = new THREE.Mesh(new THREE.PlaneGeometry(Wd * 2.5, L * 3), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: .35, depthWrite: false })); wake.rotation.x = -Math.PI / 2; wake.position.set(0, .4, L * 1.9); g.add(wake);
+    g.position.set(p.x, 0, p.z); g.rotation.y = Math.random() * 6.28; this.add(g); return { g, name, id: false, spd: big ? 7 : 4 }; }
+  makeRaft(p) { const g = new THREE.Group(); const raft = new THREE.Mesh(new THREE.CylinderGeometry(3, 3, .8, 16), new THREE.MeshStandardMaterial({ color: 0xff6a00 })); g.add(raft);
+    const dye = new THREE.Mesh(new THREE.CircleGeometry(90, 24), new THREE.MeshBasicMaterial({ color: 0x3cff9a, transparent: true, opacity: .45, depthWrite: false })); dye.rotation.x = -Math.PI / 2; dye.position.y = .2; g.add(dye); g.position.set(p.x, .3, p.z); this.add(g); }
+  say(who, text, color = '#fff') { this.radioLog.push({ who, text, color, t: this.t }); if (this.radioLog.length > 6) this.radioLog.shift(); this.app.sound.radio(); }
+  bannerMsg(t, sub = '', ms = 2500) { this.app.banner(t, sub, ms); }
+  // ---------------- 主迴圈 ----------------
+  update(dt) {
+    const app = this.app, fm = this.fm, W = this.world; let inp = app.input.poll(dt); this.t += dt; this.inp = inp; const simple = app.save.settings.simple !== false; this.simple = simple;
+    for (const p of inp.press) {
+      if (p === 'gear' && !fm.onGround) { fm.gear = !fm.gear; this.bannerMsg(fm.gear ? '起落架 放下' : '起落架 收起', '', 900); app.sound.click(); }
+      if (p === 'camera' || p.startsWith('view')) { this.mode = p === 'camera' ? { cockpit: 'chase', chase: 'far', far: 'cine', cine: 'cockpit' }[this.mode] : ['cockpit', 'chase', 'far', 'cine'][+p[4]]; app.save.settings.view = this.mode; this.cine = null; this.bannerMsg(VIEWN[this.mode], '', 800); }
+      if (p === 'pause') { app.pauseFlight(); return; }
+      if (p.startsWith('cmd') && p.length === 4) this.command(+p[3]);
+      if (p === 'cmdNext') this.cmd = (this.cmd + 1) % 6; if (p === 'cmdPrev') this.cmd = (this.cmd + 5) % 6; if (p === 'cmdSend') this.command(this.cmd);
+      if (p === 'ab') app.input.throttle = app.input.throttle > .95 ? .85 : 1;
+      if (p === 'radar') app.radarRange = { 20000: 40000, 40000: 80000, 80000: 20000 }[app.radarRange || 40000];
+      if (p === 'autoNav' && this.obj[this.oi] && this.obj[this.oi].k === 'land' && !fm.onGround && !this.autoNav) { this.toggleAutoLand(true); if (this.autoLand) continue; }
+      if (p === 'autoNav') { this.autoLand = null; this.autoNav = !this.autoNav && !!this.bp && !fm.onGround; this.bannerMsg(this.autoNav ? '自動駕駛：飛往航點' : (fm.onGround ? '起飛後才能使用自動駕駛' : '自動駕駛 關閉'), this.autoNav ? '推動搖桿即可接手' : '', 1400); }
+      if (p === 'autoLand') this.toggleAutoLand();
+      if (p === 'help') this.helpT = this.helpT > 0 ? 0 : 30;
+    }
+    this.helpT -= dt; if (inp.wheel) { if (this.mode === 'cockpit') this.fovZ = Math.max(.45, Math.min(1.25, this.fovZ * (1 + inp.wheel * .08))); else this.zoom = Math.max(.45, Math.min(2.8, this.zoom * (1 + inp.wheel * .1))); }
+    if (!this.over) {
+      inp = this.automate(inp, dt, simple); this.inp = inp; this.autoActive = this.chasing || this.autoNav || !!this.autoLand || this.autoTO;
+      fm.simple = simple || this.autoActive; fm.throttle = (simple && !app.input.absMode) || this.autoActive ? this.autoThrottle(inp) : inp.throttle;
+      if (fm.throttle > .05 || fm.speed > 3) this.started = true; if (this.started) this.flyT += dt;
+      const n = Math.ceil(dt / (1 / 120)); for (let i = 0; i < n; i++) { fm.step(dt / n, inp, W, this.turb * (fm.onGround ? 0 : 1)); if (fm.crashed) break; }
+      for (const e of fm.events) this.onEvent(e); fm.events.length = 0;
+      this.monitor(dt); this.updateObjectives(dt);
+    } else if (this.crashT !== undefined) { this.crashT += dt; if (this.crashT < 3) { this.fire.emit(this.wreck, V((Math.random() - .5) * 20, 15 + Math.random() * 20, (Math.random() - .5) * 20), 25, 1.2, 3); this.grey.emit(this.wreck, V(0, 18, 0), 30, 5, 4); } }
+    this.updateModel(dt); this.updateWing(dt); this.updateActors(dt);
+    this.smoke.update(dt); this.fire.update(dt); this.grey.update(dt);
+    this.updateCamera(dt); W.update(dt, this.cam, this.fm.pos);
+    app.sound.engine(fm.throttle, fm.speed, fm.throttle > .9 && fm.fuel > 0, this.mode === 'cockpit', !fm.crashed, this.m.weather === 'storm');
+    if (fm.throttle > .9 && !fm.crashed && Math.random() < dt * 4) app.input.rumble(.25, .4, 120); if (this.turb && !fm.onGround && Math.random() < dt * this.turb * 3) app.input.rumble(.3, .2, 160);
+    this.drawHUD(); this.ui(dt);
+    if (this.endT >= 0) { this.endT -= dt; if (this.endT < 0) app.debrief(this.report); }
+  }
+  // ---------------- 自動化（簡易操作／自動瞄準／自動駕駛）----------------
+  automate(inp, dt, simple) {
+    const fm = this.fm, W = this.world; const out = Object.assign({}, inp); const gh = Math.max(0, W.groundAt(fm.pos.x, fm.pos.z).h), agl = fm.pos.y - gh;
+    const manual = Math.abs(inp.pitch) > .35 || Math.abs(inp.roll) > .35;
+    if ((this.autoNav || this.autoLand) && manual && !fm.onGround) { this.autoNav = false; this.autoLand = null; this.bannerMsg('自動駕駛解除', '已交回手動操控', 1000); }
+    if (simple && fm.onGround && !this.airOnce && !this.autoTO && !this.over && (inp.pitch > .3 || inp.boost || inp.throttle > .1)) { this.autoTO = true; this.say('塔台', '自動起飛：油門全開，到達起飛速度會自動拉起。', '#9fd3ff'); }
+    if (this.autoTO) { out.boost = true; out.roll = 0; out.yaw = 0; const a = fm.attitude(); out.pitch = fm.speed > this.jet.fm.stall * 1.22 ? (a.pitch < .2 ? .55 : 0) : 0; if (!fm.onGround && agl > 150) this.autoTO = false; }
+    if (!fm.onGround) this.airOnce = true;
+    if (simple && !fm.onGround) { if (fm.gear && agl > 120 && fm.vel.y > 2 && !this.autoLand) { fm.gear = false; this.bannerMsg('起落架 自動收起', '', 900); }
+      const nb = Math.min(...Object.values(BASES).map(b => Math.hypot(b.x - fm.pos.x, b.z - fm.pos.z)));
+      if (!fm.gear && ((this.autoLand && this.autoLand.phase === 'final') || (fm.speed < 112 && agl < 400 && nb < 9000))) { fm.gear = true; this.bannerMsg('起落架 自動放下', '', 900); } }
+    if ((this.autoNav || inp.chase) && !this.autoLand && fm.gear && !fm.onGround && agl > 150) { fm.gear = false; this.bannerMsg('起落架 自動收起', '', 900); }
+    this.chasing = false;
+    if (inp.chase && !fm.onGround && this.target) { const T = this.target.k; const lead = T.pos.clone().addScaledVector(T.vel, Math.min(1.5, T.pos.distanceTo(fm.pos) / 700)); Object.assign(out, this.steerTo(lead)); this.chasing = true; }
+    else if (inp.chase && !this.target && this.t - (this.noTgtT ?? -9) > 3) { this.noTgtT = this.t; this.bannerMsg('目前沒有敵機', '空戰演習進入訓練空域後才會出現假想敵', 1500); }
+    else if (this.autoLand && !fm.onGround) Object.assign(out, this.landStep());
+    else if (this.autoLand && fm.onGround) { const L = this.autoLand, b = L.b; const dir = V(b.fx * L.sg, 0, b.fz * L.sg), right = V(-dir.z, 0, dir.x); const rel = fm.pos.clone().sub(V(b.x, 0, b.z));
+      const lat = rel.x * right.x + rel.z * right.z, f = fm.forward, fh = V(f.x, 0, f.z).normalize(), course = Math.atan2(fh.x * dir.z - fh.z * dir.x, fh.dot(dir));
+      out.pitch = 0; out.roll = 0; out.yaw = Math.max(-1, Math.min(1, course * 4 - lat * .04)); out.brake = fm.speed < 70 || !L.flare; }
+    else if (this.autoNav && this.bp && !fm.onGround) { const lo = this.obj[this.oi]; if (lo && lo.k === 'land' && !this.autoLand) { if ((this.alT = (this.alT || 0) - dt) < 0) { this.alT = 2; this.toggleAutoLand(true); } }
+      if (this.autoLand) Object.assign(out, this.landStep()); else Object.assign(out, this.steerTo(this.bp, Math.max(this.bp.y, lo && lo.k === 'land' ? 1500 : 700), true)); }
+    else if (this.autoNav && !this.bp) this.autoNav = false;
+    if (simple && fm.onGround && this.airOnce) out.brake = true;
+    return out;
+  }
+  autoThrottle(inp) {
+    const fm = this.fm; if (this.autoTO) return 1; if (fm.onGround) return 0; if (inp.boost) return 1;
+    if (this.autoLand && this.autoLand.flare) return 0;
+    const L = this.autoLand, tgt = L ? (L.phase === 'final' ? (L.along > 9000 ? 130 : L.along > 5000 ? 100 : 81) : 185) : fm.gear ? 95 : inp.slow ? 125 : this.chasing ? 290 : 240;
+    const e = tgt - fm.speed; this.thrI = Math.max(-.3, Math.min(.3, (this.thrI || 0) + e * .002)); return Math.max(.02, Math.min(.9, .42 + e * .035 + this.thrI));
+  }
+  steerTo(tp, alt, nav) {
+    const fm = this.fm; const d = tp.clone().sub(fm.pos); const f = fm.forward; const fh = V(f.x, 0, f.z).normalize(), dh = V(d.x, 0, d.z).normalize();
+    const he = Math.atan2(fh.x * dh.z - fh.z * dh.x, fh.dot(dh)); const spd = Math.max(1, fm.speed); const gam = Math.asin(Math.max(-1, Math.min(1, fm.vel.y / spd)));
+    let gd = alt !== undefined ? Math.asin(Math.max(-.45, Math.min(.45, Math.max(-45, Math.min(45, (alt - fm.pos.y) * .12)) / spd))) : Math.max(-.6, Math.min(.6, Math.atan2(d.y, Math.hypot(d.x, d.z))));
+    const gh = Math.max(0, this.world.heightAt(fm.pos.x, fm.pos.z)); let need = -1, gh3 = gh; const hv = Math.max(60, Math.hypot(fm.vel.x, fm.vel.z));
+    for (const ts of [1.5, 3, 5, 8, 12, 17]) { const h = Math.max(0, this.world.heightAt(fm.pos.x + fm.vel.x * ts, fm.pos.z + fm.vel.z * ts)); if (ts === 3) gh3 = h; need = Math.max(need, Math.atan2(h + 380 - fm.pos.y, hv * ts)); }
+    if (need > gd) gd = Math.min(.75, need + .06); if (fm.pos.y - gh < 350) gd = Math.max(gd, .18);
+    const hr = (this._lastHe !== undefined ? he - this._lastHe : 0); this._lastHe = he; let roll = Math.max(-1, Math.min(1, he * 2.2 + hr * 4)), pitch = Math.max(-1, Math.min(1, (gd - gam) * 3.5)); if (nav && Math.abs(he) > 1.1 && Math.hypot(d.x, d.z) < 5500) roll = 0; else if (Math.abs(he) > 1.2) pitch = Math.max(pitch, .45);
+    if ((fm.pos.y - gh < 250 && gam < 0) || gh3 > fm.pos.y - 120) { roll *= .2; pitch = 1; }
+    return { roll, pitch, yaw: 0, airbrake: false };
+  }
+  toggleAutoLand(quiet) {
+    const fm = this.fm; if (this.autoLand && !quiet) { this.autoLand = null; this.bannerMsg('自動降落 關閉', '', 1000); return; }
+    if (fm.onGround) { this.bannerMsg('起飛後才能使用自動降落', '', 1200); return; }
+    let best = null; for (const b of Object.values(BASES)) for (const sg of [1, -1]) { const dir = V(b.fx * sg, 0, b.fz * sg), thr = V(b.x, 0, b.z).addScaledVector(dir, -1250); const rel = fm.pos.clone().sub(thr); const along = -(rel.x * dir.x + rel.z * dir.z);
+      const d = Math.hypot(rel.x, rel.z); const f = fm.forward; const score = d / 1000 + (along > 2500 ? 0 : 8) + (1 - (f.x * dir.x + f.z * dir.z)) * 4; if (d < 45000 && (!best || score < best.score)) best = { b, sg, score }; }
+    if (!best) { if (!quiet) this.bannerMsg('附近 45 公里內沒有基地', '先按 N 自動飛回基地附近，靠近後會自動接手降落', 2200); return; }
+    this.autoNav = false; this.autoLand = { b: best.b, sg: best.sg, phase: 'join' }; const rw = String(Math.round(((best.b.hdg + (best.sg < 0 ? 180 : 0)) % 360 || 360) / 10)).padStart(2, '0');
+    this.say('塔台', `${best.b.name.replace('基地', '')}塔台：收到，引導你進入跑道 ${rw} 五邊，自動降落。`, '#9fd3ff');
+  }
+  landStep() { // 精準自動降落：ILS 式五邊（側向 PD 對正中心線、3° 下滑道、漸進拉平）
+    const fm = this.fm, L = this.autoLand, b = L.b; const dir = V(b.fx * L.sg, 0, b.fz * L.sg), right = V(-dir.z, 0, dir.x);
+    const aimP = V(b.x, 0, b.z).addScaledVector(dir, -1300); const rel = fm.pos.clone().sub(aimP);
+    const along = -(rel.x * dir.x + rel.z * dir.z), lat = rel.x * right.x + rel.z * right.z, latV = fm.vel.x * right.x + fm.vel.z * right.z;
+    const f = fm.forward, fh = V(f.x, 0, f.z).normalize(); const course = Math.atan2(fh.x * dir.z - fh.z * dir.x, fh.dot(dir)); const align = fh.dot(dir);
+    L.along = along; L.lat = lat;
+    if (L.phase === 'join') {
+      const inCone = along > 5000 && along < 22000 && Math.abs(lat) < 500 + along * .08 && align > .8;
+      if (inCone) { L.phase = 'final'; this.say('塔台', '已切入五邊，捕獲航向道與下滑道。', '#9fd3ff'); }
+      else { const iaf = aimP.clone().addScaledVector(dir, -14000); const gate = Math.hypot(iaf.x - fm.pos.x, iaf.z - fm.pos.z);
+        if (gate < 2500) { L.phase = 'final'; this.say('塔台', '到達進場點，轉入五邊。', '#9fd3ff'); }
+        else return this.steerTo(along > 9000 && Math.abs(lat) < 6000 ? aimP.clone().addScaledVector(dir, -Math.max(9000, along - 5000)) : iaf, b.elev + 750, true); }
+    }
+    if (along < -1700 && !fm.onGround) { L.phase = 'join'; this.say('塔台', '重飛，重新進場。', '#9fd3ff'); return this.steerTo(aimP.clone().addScaledVector(dir, 8000), b.elev + 600); }
+    if (along < 8000 && !fm.gear) { fm.gear = true; this.bannerMsg('起落架 放下', '', 800); }
+    // 側向：期望側向速度 → 坡度
+    const wantLatV = Math.max(-25, Math.min(25, -lat * .09)); let roll = (wantLatV - latV) * .055 + course * .25; roll = Math.max(-.6, Math.min(.6, roll));
+    if (Math.abs(course) > .6) roll = Math.max(-.9, Math.min(.9, course * 1.6));
+    // 垂直：3° 下滑道 + 漸進拉平
+    const h = fm.pos.y - (b.elev + .15 + GEAR_H), spd = fm.speed, tg = Math.tan(3 * D2R), gsH = Math.max(0, along) * tg;
+    let vsT = -spd * tg * Math.min(1, Math.max(.2, align)) + (gsH - h) * .3; if (along > 14000) vsT = Math.max(vsT, ((b.elev + 750) - fm.pos.y) * .15);
+    if (h < 14) { vsT = -(.45 + h * .3); roll *= .6; L.flare = true; }
+    const pitch = Math.max(-.6, Math.min(.6, (vsT - fm.vel.y) * .14));
+    return { roll, pitch, yaw: 0, airbrake: false };
+  }
+  onEvent(e) {
+    const app = this.app;
+    if (e.t === 'liftoff') { this.say('塔台', '起飛順利，祝任務順利。', '#9fd3ff'); }
+    if (e.t === 'touchdown') { if (e.base) { const fwd = this.fm.vel.x * e.base.fx + this.fm.vel.z * e.base.fz; e.zone = fwd > 0 ? (e.u > -1550 && e.u < -700) : (e.u < 1550 && e.u > 700); } this.touch = e; app.sound.thump(Math.min(1, e.vs / 4)); app.input.rumble(.6, .6, 260); const vs = e.vs.toFixed(1);
+      this.bannerMsg(e.surface === 'runway' ? '著陸' : '跑道外著陸', `下降率 ${vs} m/s${e.base ? '・' + e.base.name : ''}`, 2200);
+      if (e.surface === 'runway' && e.vs < 1.6 && Math.abs(e.off) < 4 && e.zone) { this.perfect = true; this.say('塔台', '完美降落！落在接地區、對正中心線。', '#9fd3ff'); setTimeout(() => this.bannerMsg('完美降落！', `下降率 ${e.vs.toFixed(1)} m/s・偏離中心線 ${Math.abs(e.off).toFixed(1)} m`, 2600), 900); }
+      if (e.vs > 3) this.penal('hard', 8, '重落地'); if (Math.abs(e.off) > 12) this.penal('off', 5, '偏離中心線'); if (e.surface !== 'runway') this.penal('offrw', 15, '跑道外落地'); }
+    if (e.t === 'crash') { app.sound.boom(); app.input.rumble(1, 1, 900); this.wreck = this.fm.pos.clone(); this.crashT = 0; this.model.visible = false; this.safety = 0;
+      this.finish(false, `墜毀：${e.why}`); }
+  }
+  penal(key, pts, why, cd = 4) { const n = this.pen[key]; if (n && this.t - n.t < cd) return; this.pen[key] = { t: this.t, c: (n ? n.c : 0) + 1, why }; this.safety = Math.max(0, this.safety - pts); }
+  monitor(dt) {
+    const fm = this.fm, W = this.world; if (fm.onGround) return; const agl = fm.pos.y - Math.max(0, W.heightAt(fm.pos.x, fm.pos.z));
+    if (fm.stall) { if (!this.stallOn) { this.stallOn = true; this.penal('stall', 6, '失速', 5); } } else this.stallOn = false;
+    if (fm.g > this.jet.fm.maxG + .2) this.penal('overg', 6, '超過 G 限制', 3);
+    const nearBase = Object.values(BASES).some(b => Math.hypot(b.x - fm.pos.x, b.z - fm.pos.z) < 9000);
+    const identing = this.obj[this.oi] && this.obj[this.oi].k === 'ident';
+    if (agl < (identing ? 60 : 120) && !nearBase && fm.speed > 90) this.penal('low', 4, '低空危險飛行', 5);
+    if (fm.fuel / this.jet.fm.fuel < .15) this.penal('fuel', 8, '低油量', 999);
+    // 編隊品質取樣
+    const active = this.wing.filter(w => w.state === 'air' && w.cmd === 0 && !w.landed);
+    if (active.length) this.formS.push(active.filter(w => w.inForm).length / active.length);
+    if (this.m.type === 'formation' && this.leader && this.leader.state === 'air') this.formS.push(this.inSlot ? 1 : 0);
+  }
+  command(i) {
+    if (!this.wing.length) { this.bannerMsg('本次任務沒有隊友', '', 1200); return; }
+    this.cmd = i; for (const w of this.wing) { if (w.lead || w.landed) continue; w.cmd = i; }
+    const resp = this.wing.filter(w => !w.lead && !w.landed); if (!resp.length) return;
+    const w = resp[(Math.random() * resp.length) | 0]; const sv = w.sv.bond;
+    this.say(w.d.call, sv > 60 ? `收到，${COMMANDS[i]}，交給我們。` : `${w.d.call}收到，${COMMANDS[i]}。`, w.d.color);
+  }
+  slotFor(w, ref) { const sp = [[-45, 0, 42], [45, 0, 42], [92, -4, 86], [-92, -4, 86]][this.leader ? [0, 2, 3, 0][w.i] : w.i % 4]; const k = 1 + (1 - w.sv.form) * .7; const wob = (3 + 22 * (1 - w.sv.form) * (1 - w.sv.bond / 100));
+    const o = V(sp[0] * k + Math.sin(this.t * .7 + w.i) * wob, sp[1] + Math.sin(this.t * .5 + w.i * 2) * wob * .4, sp[2] * k); return o.applyQuaternion(ref.q).add(ref.pos); }
+  updateWing(dt) {
+    const fm = this.fm, W = this.world; const ref = { pos: fm.pos, q: fm.q, vel: fm.vel };
+    for (const w of this.wing) {
+      const k = w.k; if (w.landed) { w.model.visible = false; continue; }
+      if (w.state === 'wait') { w.status = '跑道待命'; const go = w.lead ? this.t > w.delay : this.started && fm.speed > 15; if (go) { w.delay -= w.lead ? 999 : dt; if (w.lead || w.delay < 0) w.state = 'roll'; } this.gearVis(w.model, 1); continue; }
+      if (w.state === 'roll') { w.status = '起飛滑跑'; const f = V(Math.sin(w.hdg), 0, -Math.cos(w.hdg)); let s = k.vel.length() + 8 * dt; k.vel.copy(f).multiplyScalar(s); if (s > 80) k.vel.y = s * .16; k.pos.addScaledVector(k.vel, dt);
+        const g = W.groundAt(k.pos.x, k.pos.z); if (k.pos.y < g.h + GEAR_H) k.pos.y = g.h + GEAR_H; k.orient(V(), dt); if (k.pos.y > g.h + 60) { w.state = 'air'; w.gearT = 0; this.say(w.d.call, w.lead ? '領隊離地，在跑道延伸線上等你。' : (w.sv.bond > 70 ? '又跟你一起飛了！' + w.d.lines.join : w.d.lines.join), w.d.color); }
+        this.gearVis(w.model, 1); this.flames(w.model, 1); continue; }
+      w.gearT = (w.gearT || 0) + dt; this.gearVis(w.model, Math.max(0, 1 - w.gearT / 3));
+      const maxG = 5 + w.sv.skill * 3; let target = null, dv = null, tSpd = 230;
+      if (w.lead) { // 編隊訓練領隊
+        const r = this.leaderRoute; const d = fm.pos.distanceTo(k.pos); w.status = '領隊';
+        if (this.formDone || !r.length) { target = V(this.base.x, 1500, this.base.z); tSpd = 200; } else { target = r[0]; if (Math.hypot(target.x - k.pos.x, target.z - k.pos.z) < 2500) { r.push(r.shift()); } tSpd = d > 2500 ? 150 : 210; if (d > 4000 && !fm.onGround) target = k.pos.clone().add(V(Math.cos(this.t * .12) * 3000, 0, Math.sin(this.t * .12) * 3000)).setY(Math.max(1500, k.pos.y)); if (fm.onGround) { target = k.pos.clone().add(V(Math.cos(this.t * .1) * 3000, 0, Math.sin(this.t * .1) * 3000)).setY(1200); tSpd = 150; } }
+        k.steer(target, tSpd, dt, 4.5, W); this.flames(w.model, k.thr); continue; }
+      const L = this.leader && this.leader !== w ? this.leader.k : null; const refA = L ? { pos: L.pos, q: L.q, vel: L.vel } : ref;
+      let cmd = w.cmd; const ags = (this.aggr || []).filter(a => !a.out);
+      if (cmd === 5 && ags.length) { // 緊急支援：協同對抗
+        let tg = ags.reduce((a, b) => a.k.pos.distanceTo(k.pos) < b.k.pos.distanceTo(k.pos) ? a : b); const lead = tg.k.pos.clone().addScaledVector(tg.k.vel, 1.2); k.steer(lead, 290, dt, maxG, W); w.status = '交戰中';
+        const to = tg.k.pos.clone().sub(k.pos); const dist = to.length(); const fwd = k.vel.clone().normalize(); if (dist < 2600 && fwd.dot(to.normalize()) > Math.cos(12 * D2R)) { w.lockT += dt * (.5 + w.sv.skill); if (w.lockT > 3.2) { w.lockT = 0; this.scoreKill(tg, w); } } else w.lockT = Math.max(0, w.lockT - dt);
+        this.flames(w.model, k.thr); continue; }
+      if (cmd === 4) { const b = Object.values(BASES).reduce((a, c) => Math.hypot(a.x - k.pos.x, a.z - k.pos.z) < Math.hypot(c.x - k.pos.x, c.z - k.pos.z) ? a : c); target = V(b.x, b.elev + 400, b.z); tSpd = 180; w.status = '返航中';
+        if (Math.hypot(b.x - k.pos.x, b.z - k.pos.z) < 2500) { w.landed = true; w.status = '已落地'; this.say(w.d.call, `${w.d.call}已在${b.name}落地。`, w.d.color); } k.steer(target, tSpd, dt, maxG, W); this.flames(w.model, k.thr); continue; }
+      if (cmd === 2 || cmd === 3) { const o = this.obj[this.oi]; let c = o && (o.p || (o.ships && o.ships[0].g.position)) ? (o.p ? o.p.clone() : o.ships[0].g.position.clone()) : fm.pos.clone().addScaledVector(fm.forward, 4000);
+        const rad = cmd === 3 ? 4500 : 3000, ang = this.t * .07 + w.i * Math.PI / 2; target = c.clone().add(V(Math.cos(ang) * rad, 0, Math.sin(ang) * rad)); target.y = Math.max(c.y || 1200, 900); tSpd = 220; w.status = cmd === 3 ? '搜索中' : '巡邏中';
+        if (cmd === 3 && this.rescue && o && o.k === 'search' && !o.found && Math.hypot(this.rescue.x - k.pos.x, this.rescue.z - k.pos.z) < 4000) { o.found = true; this.say(w.d.call, '找到信號煙了！就在我下方，標記在雷達上。', w.d.color); }
+        k.steer(target, tSpd, dt, maxG, W); this.flames(w.model, k.thr); continue; }
+      if (cmd === 1) { const f = fm.forward.clone(); target = fm.pos.clone().addScaledVector(f, -(600 + w.i * 300)); target.y += 30; dv = target.sub(k.pos).multiplyScalar(.4).add(fm.vel); w.status = '跟隨中'; }
+      else { const slot = this.slotFor(w, refA); dv = slot.clone().sub(k.pos).multiplyScalar(.45 + w.sv.skill * .2).add(refA.vel); const dist = slot.distanceTo(k.pos); w.inForm = dist < 70 + 60 * (1 - w.sv.form);
+        w.status = w.inForm ? '編隊中' : '追趕隊形'; if (!w.inForm && dist > 400) { w.warnT += dt; if (w.warnT > 6 && (!w.lastWarn || this.t - w.lastWarn > 25)) { w.lastWarn = this.t; this.say(w.d.call, w.d.lines.warn, w.d.color); } } else w.warnT = 0; }
+      if (refA.vel.length() < 40 && fm.onGround && !L) { dv = null; target = V(this.base.x, 900, this.base.z).add(V(Math.cos(this.t * .1 + w.i) * 3000, 0, Math.sin(this.t * .1 + w.i) * 3000)); k.steer(target, 180, dt, maxG, W); w.status = '空中盤旋'; }
+      else if (dv) k.steerVel(dv, dt, maxG, W);
+      this.flames(w.model, k.thr);
+    }
+  }
+  gearVis(m, k) { const g = m.userData.gear; g.visible = k > .02; g.scale.y = Math.max(.02, k); }
+  flames(m, thr) { const ab = thr > .9; for (const f of m.userData.flames) { f.visible = thr > .55; const s = ab ? 1 + Math.random() * .15 : .35; f.scale.set(ab ? 1 : .7, s, ab ? 1 : .7); f.material.opacity = ab ? (f.geometry.type === 'ConeGeometry' ? .7 : .5) : .18; } }
+  updateModel(dt) {
+    const fm = this.fm, m = this.model; m.position.copy(fm.pos); m.quaternion.copy(fm.q);
+    const gk = this._gk = (this._gk ?? 1) + ((fm.gear ? 1 : 0) - (this._gk ?? 1)) * Math.min(1, dt * .8); this.gearVis(m, gk);
+    this.flames(m, fm.fuel > 0 && !fm.crashed ? fm.throttle : 0);
+    const ck = this.mode === 'cockpit'; m.userData.canopy.visible = !ck; m.userData.pilot.visible = !ck; this.cockpit.visible = ck;
+    const st = m.userData.strobe; st.visible = (this.t % 1.2) < .08;
+    // 凝結尾
+    if (!fm.crashed) { const up = V(0, 1, 0).applyQuaternion(fm.q); const wt = (this.jet.id === 'm2000' ? 4.5 : this.jet.id === 'idf' ? 4.4 : 4.7); const vap = Math.min(1, Math.max(0, (fm.g - 4.5) / 3)) * (this.m.weather !== 'clear' || this.m.time !== 'day' ? 1 : .7);
+      this.trails[0].push(V(-wt, 0, 2.6).applyQuaternion(fm.q).add(fm.pos), up, vap * .8); this.trails[1].push(V(wt, 0, 2.6).applyQuaternion(fm.q).add(fm.pos), up, vap * .8);
+      const con = Math.min(1, Math.max(0, (fm.pos.y - 7600) / 1200)) * (this.m.time === 'night' ? .3 : .6); this.trails[2].push(V(0, 0, 9).applyQuaternion(fm.q).add(fm.pos), up, con); }
+  }
+  // ---------------- 任務目標 ----------------
+  updateObjectives(dt) {
+    const fm = this.fm, o = this.obj[this.oi]; if (!o) return; const W = this.world; const hd = (p) => Math.hypot(p.x - fm.pos.x, p.z - fm.pos.z);
+    const next = (msg) => { o.done = true; this.oi++; this.app.sound.tone(880, .08, 'sine', .06); this.app.sound.tone(1320, .12, 'sine', .06, .1); const n = this.obj[this.oi]; if (n) this.bannerMsg(msg || '目標完成', n.text, 2200); };
+    let bp = null;
+    if (o.k === 'takeoff') { if (!fm.onGround && fm.pos.y - W.groundAt(fm.pos.x, fm.pos.z).h > 150) next('起飛完成'); }
+    else if (o.k === 'wp') { bp = o.p; if (hd(o.p) < o.r) next(`${o.text.split('：').pop()} 到達`); }
+    else if (o.k === 'ident') { let left = 0; let near = null, nd = 1e9; for (const s of o.ships) { if (s.id) continue; left++; const d = hd(s.g.position); if (d < nd) { nd = d; near = s; }
+        if (d < 1500 && fm.pos.y < 1200) { s.id = true; this.say('雷達', `已識別：${s.name}，航行正常。`, '#ffe08a'); } }
+      o.text = `低空識別船隻 ${o.ships.length - left}/${o.ships.length}`; if (near) bp = near.g.position.clone().setY(300); if (!left) next('海域巡邏完成'); }
+    else if (o.k === 'search') { const d = hd(o.p); if (!o.found && d < 3500) { o.found = true; this.say('救援協調', '目視確認信號煙！請在 2.5 公里內盤旋定位。', '#ffb38a'); }
+      if (o.found) { bp = o.p.clone().setY(300); if (d < 2500) o.orbit += dt; o.text = `盤旋定位 ${Math.min(20, o.orbit).toFixed(0)}/20 秒`; if (o.orbit >= 20) { this.say('救援協調', '座標已回報，救難直升機已出發。感謝支援！', '#ffb38a'); next('救援定位完成'); } } else bp = this.obj[this.oi - 1].p; }
+    else if (o.k === 'drill') { if (!this.aggr) this.spawnAggr(o.n); const left = this.aggr.filter(a => !a.out).length; o.text = `空戰演習：模擬命中 ${o.n - left}/${o.n}`; if (!left) { this.say('演習管制', '演習結束，全部假想敵已判定退出。返場。', '#ff9d9d'); next('演習勝利'); } }
+    else if (o.k === 'escort') { const T = this.transport; bp = T.k.pos; const d = fm.pos.distanceTo(T.k.pos);
+      if (!T.joined) { if (d < 3000 && !fm.onGround) { T.joined = true; this.say('運輸機', '看到你了，護航機。我們出發。', '#9fe7ff'); } o.text = '與運輸機會合（3 公里內）'; }
+      else { if (d > 7000) { T.lost += dt; if (T.lost > 35) this.finish(false, '護航目標脫離保護範圍'); } else T.lost = Math.max(0, T.lost - dt); o.text = `護送運輸機至${T.dest.name}${T.lost > 0 ? `（脫離 ${T.lost.toFixed(0)} 秒）` : ''}`;
+        if (Math.hypot(T.dest.x - T.k.pos.x, T.dest.z - T.k.pos.z) < 4000) { T.done = true; this.say('運輸機', '已抵達，謝謝一路護送！', '#9fe7ff'); next('護航完成'); } } }
+    else if (o.k === 'formhold') { const L = this.leader.k; const slot = V(45, 0, 45).applyQuaternion(L.q).add(L.pos); const d = slot.distanceTo(fm.pos); this.inSlot = d < 160 && !fm.onGround; if (this.inSlot) o.t += dt; bp = L.pos;
+      o.text = `保持僚機位置 ${o.t.toFixed(0)}/${o.need} 秒（距離 ${d < 2000 ? d.toFixed(0) + ' 公尺' : (d / 1000).toFixed(1) + ' 公里'}）`; if (o.t >= o.need) { this.formDone = true; this.say(this.leader.d.call, '隊形非常好，解散隊形，各自返場。', this.leader.d.color); next('編隊訓練完成'); } }
+    else if (o.k === 'land') { const b = this.touch && this.touch.base ? this.touch.base : this.base; bp = fm.onGround ? null : V(b.x - b.fx * 9000, b.elev + 500, b.z - b.fz * 9000);
+      if (fm.onGround && this.touch && this.touch.surface === 'runway' && fm.speed < 25) { o.done = true; this.oi++; this.finish(true, `安全降落於${this.touch.base ? this.touch.base.name : '基地'}`); } }
+    this.bp = bp; const bc = this.beacon; bc.visible = !!bp && o.k !== 'land'; if (bp) { bc.position.set(bp.x, Math.max(0, bp.y), bp.z); bc.userData.beam.position.y = -Math.max(0, bp.y) + 3000; bc.userData.ring.scale.setScalar(o.r ? o.r / 400 * .35 : 1); }
+    if (fm.fuel <= 0 && fm.onGround && fm.speed < 1 && !this.over) this.finish(false, '燃油耗盡');
+  }
+  spawnAggr(n) {
+    this.aggr = []; const f = this.fm.forward; for (let i = 0; i < n; i++) { const m = buildJet('aggr', { serial: '假想敵', seed: 30 + i }); this.add(m); const k = new KinAircraft(m, 260);
+      k.pos.copy(this.fm.pos).addScaledVector(f, 9000 + i * 900).add(V((i - (n - 1) / 2) * 1200, 300 * i, 0)); k.vel.copy(f).multiplyScalar(-260); k.orient(V(), 1); this.aggr.push({ k, m, out: false, jink: 0, jt: 0, skill: .55 + this.app.save.rank * .04 + Math.random() * .1 }); }
+    this.say('演習管制', `假想敵 ${n} 架進入空域，Fight's on！將目標維持在 HUD 鎖定圈內即可判定命中。`, '#ff9d9d'); if (this.wing.length) this.say('任務', '提示：按 6「緊急支援」讓隊友協同對抗。', '#cfd8e3');
+  }
+  scoreKill(a, who) { a.out = true; a.outT = 0; if (!who) this.kills++; else { who.kills++; this.say(who.d.call, who.d.lines.kill, who.d.color); } this.app.sound.tone(1600, .3, 'sine', .07); if (!who) this.bannerMsg('模擬命中！', '假想敵判定退出演習', 1800); }
+  updateActors(dt) {
+    const fm = this.fm, W = this.world, easy = this.app.save.settings.easy;
+    for (const o of this.obj) if (o.ships) for (const s of o.ships) { s.g.translateZ(-s.spd * dt); }
+    if (this.rescue && this.t % .25 < dt) this.smoke.emit(V(this.rescue.x + (Math.random() - .5) * 4, 3, this.rescue.z), V(4 + Math.random() * 3, 9, 1), 14, 14, 6);
+    if (this.transport && !this.transport.done) { const T = this.transport; const tgt = V(T.dest.x, 1800, T.dest.z); T.k.steer(tgt, T.joined || !this.started ? 140 : 110, dt, 1.6, W); }
+    else if (this.transport) { const T = this.transport; T.k.steer(V(T.dest.x, T.dest.elev + 200, T.dest.z), 90, dt, 1.5, W); }
+    if (this.aggr) { let threat = false; const simple = this.simple; const cone = simple ? 30 : (easy ? 10 : 7), need = simple ? 1.5 : 3, range = simple ? 4500 : 3200;
+      { const myF = fm.forward; let best = null, bs = 1e9; for (const a of this.aggr) { if (a.out) continue; const d = a.k.pos.clone().sub(fm.pos); const dist = d.length(); const ang = Math.acos(Math.max(-1, Math.min(1, myF.dot(d.normalize())))); const sc = ang * 2 + dist / 4000; if (sc < bs) { bs = sc; best = a; } } this.target = best; }
+      for (const a of this.aggr) { const k = a.k;
+        if (a.out) { a.outT += dt; k.steer(k.pos.clone().add(k.vel.clone().setY(0).normalize().multiplyScalar(5000)).setY(k.pos.y + 600), 300, dt, 3, W); if (this.t % .3 < dt) this.grey.emit(k.pos.clone(), V(0, 2, 0), 6, 3, 3); if (a.outT > 12) a.m.visible = false; continue; }
+        const to = fm.pos.clone().sub(k.pos); const dist = to.length(); const kf = k.vel.clone().normalize(); const myF = fm.forward.clone();
+        const behindMe = myF.dot(to.clone().negate().normalize()) > .85 && dist < 2500; a.jt -= dt; if (behindMe && a.jt < 0) { a.jink = (Math.random() < .5 ? -1 : 1); a.jt = 1.5 + Math.random() * 2; }
+        let tgt = fm.pos.clone().addScaledVector(fm.vel, Math.min(2, dist / 400)); if (behindMe) { const side = V(0, 1, 0).cross(kf).normalize().multiplyScalar(a.jink * 3000); tgt = k.pos.clone().addScaledVector(kf, 1500).add(side).add(V(0, (Math.random() - .5) * 600, 0)); }
+        k.steer(tgt, 270 + a.skill * 40, dt, (easy ? 5.2 : 6.5) * (.8 + a.skill * .4), W); this.flames(a.m, k.thr);
+        // 敵方鎖定玩家
+        if (!fm.onGround && dist < 2300 && kf.dot(to.clone().normalize()) > Math.cos(12 * D2R)) { threat = true; this.threatT += dt * a.skill * (easy ? .7 : 1.1) * (simple ? .5 : 1); }
+        // 玩家鎖定敵機
+        const ang = Math.acos(Math.max(-1, Math.min(1, myF.dot(to.clone().negate().normalize())))); a.ang = ang; a.dist = dist;
+        if (a === this.target && dist < range && dist > 250 && ang < cone * D2R) { if (!a.lock) this.app.sound.tone(1200, .06, 'square', .04); a.lock = (a.lock || 0) + dt; if (a.lock > need) this.scoreKill(a); } else a.lock = Math.max(0, (a.lock || 0) - dt * 1.5); a.need = need;
+      }
+      if (!threat) this.threatT = Math.max(0, this.threatT - dt * .8); this.threat = threat;
+      if (threat && this.t % .5 < dt) this.app.sound.tone(1000, .12, 'square', .05);
+      if (!this.aggr.some(a => !a.out)) this.target = null;
+      if (this.threatT > 5 && !this.over) { this.say('演習管制', '你已被假想敵判定擊落，退出演習。', '#ff9d9d'); this.finish(false, '演習中被判定擊落'); }
+    }
+  }
+  // ---------------- 結束 ----------------
+  finish(ok, reason) {
+    if (this.over) return; this.over = true; const fm = this.fm, S = this.app.save;
+    const done = this.obj.filter(o => o.done).length, total = this.obj.length;
+    const form = this.formS.length ? Math.round(100 * this.formS.reduce((a, b) => a + b, 0) / this.formS.length) : (this.wing.length ? 70 : 60);
+    let land = 0; if (this.touch && !fm.crashed) { land = 100 - Math.max(0, this.touch.vs - 1.5) * 12 - Math.max(0, Math.abs(this.touch.off) - 4) * 1.5 - (this.touch.surface !== 'runway' ? 40 : 0); if (!this.touch.zone) land -= 10; land = Math.round(Math.max(0, Math.min(100, land))); }
+    const safety = Math.round(fm.crashed ? 0 : this.safety); const obj = Math.round(100 * done / total);
+    const total100 = Math.round(obj * .35 + safety * .3 + form * .2 + land * .15);
+    const hours = this.flyT * 12 / 3600;
+    this.report = { m: this.m, ok, reason, obj, safety, form, land, total: total100, hours, timeS: this.flyT, kills: this.kills, pen: Object.values(this.pen), wing: this.wing.map(w => ({ id: w.d.id, kills: w.kills, landed: w.landed })), maxG: fm.maxGseen, vs: this.touch ? this.touch.vs : null, crashed: !!fm.crashed };
+    this.bannerMsg(ok ? '任務完成' : '任務失敗', reason, 3200); this.endT = ok ? 3.5 : 3.8;
+    if (ok) for (const w of this.wing) if (!w.landed && Math.random() < .7) { this.say(w.d.call, w.d.lines.good, w.d.color); break; }
+  }
+  // ---------------- 攝影機 ----------------
+  lookTargetPos() { if (this.target && !this.target.out) return this.target.k.pos; if (this.transport && !this.transport.done) return this.transport.k.pos; if (this.leader && !this.formDone) return this.leader.k.pos; return this.bp || null; }
+  updateCamera(dt) {
+    const fm = this.fm, cam = this.cam, inp = this.inp, S = this.app.save.settings; const p = this.over && this.wreck ? this.wreck : fm.pos;
+    const baseFov = S.fov || 70, shakeOn = S.shake !== false, tgt = this.lookTargetPos(), sm = (r) => 1 - Math.exp(-dt * r);
+    let lx = inp.lookX, ly = inp.lookY; this.lookingTgt = false;
+    if (inp.lookBack) { lx = Math.PI * .98; ly = .12; }
+    else if (inp.lookTarget && tgt && this.mode !== 'cine') { const d = tgt.clone().sub(p).applyQuaternion(fm.q.clone().invert()); lx = Math.atan2(-d.x, -d.z); ly = Math.max(-.7, Math.min(1.5, Math.atan2(d.y, Math.hypot(d.x, d.z)))); this.lookingTgt = true; }
+    const lk = this.lk || (this.lk = { x: 0, y: 0 }); let dx = lx - lk.x; while (dx > Math.PI) dx -= Math.PI * 2; while (dx < -Math.PI) dx += Math.PI * 2; lk.x += dx * sm(9); lk.x = Math.atan2(Math.sin(lk.x), Math.cos(lk.x)); lk.y += (ly - lk.y) * sm(9); this.lookEff = lk;
+    let fovT = baseFov;
+    if (this.mode === 'cockpit' && !fm.crashed) {
+      cam.position.copy(V(...this.jet.eye).applyQuaternion(fm.q).add(fm.pos)); cam.up.set(0, 1, 0);
+      cam.quaternion.copy(fm.q).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(lk.y, lk.x, 0, 'YXZ')));
+      if (shakeOn) { const sh = (fm.onGround ? Math.min(1, fm.speed / 80) * .004 : 0) + this.turb * .004 + (fm.g > 6 ? .002 : 0); cam.position.add(V((Math.random() - .5) * sh, (Math.random() - .5) * sh, 0)); }
+      fovT = baseFov * this.fovZ;
+    } else if (this.mode === 'chase' || this.mode === 'far' || fm.crashed) {
+      const far = this.mode === 'far', dist = (far ? 50 : 21) * this.zoom, h = (far ? 10 : 4.4) * (.6 + .4 * this.zoom);
+      this.camQ.slerp(fm.q, Math.min(1, dt * (fm.onGround ? 8 : far ? 2.6 : 4.5)));
+      if (fm.crashed) { const o = V(Math.sin(this.t * .3) * 120, 60, Math.cos(this.t * .3) * 120); cam.position.copy(p).add(o); cam.up.set(0, 1, 0); cam.lookAt(p); }
+      else if (this.lookingTgt) { const dir = tgt.clone().sub(p).normalize(); const want = p.clone().addScaledVector(dir, -dist).add(V(0, h, 0));
+        if (!this.ccOn) { this.ccOn = true; cam.position.copy(want); } else cam.position.lerp(want, sm(6)); cam.up.set(0, 1, 0); cam.lookAt(p.clone().lerp(tgt, .3)); }
+      else { this.ccOn = false; const off = V(0, h, dist).applyEuler(new THREE.Euler(-lk.y * .8, lk.x, 0, 'YXZ')).applyQuaternion(this.camQ); cam.position.copy(p).add(off);
+        cam.up.set(0, 1, 0).applyQuaternion(this.camQ).lerp(V(0, 1, 0), far ? .75 : .55).normalize();
+        const ahead = V(0, far ? 2 : 1.6, -30).applyQuaternion(this.camQ).add(p); cam.lookAt(ahead.lerp(p, Math.min(1, (Math.abs(lk.x) + Math.abs(lk.y)) * 1.5))); }
+      if (!fm.crashed) { const gy = this.world.groundAt(cam.position.x, cam.position.z).h; if (cam.position.y < gy + 2) cam.position.y = gy + 2; }
+      fovT = baseFov - 6 + Math.min(10, fm.speed / 60);
+    } else {
+      this.cineT = (this.cineT || 0) - dt; const slow = fm.onGround && fm.speed < 30;
+      if (!this.cine || this.cineT <= 0 || (this.shot === 'flyby' && this.cine.distanceTo(p) > 1100)) {
+        this.shotN = (this.shotN || 0) + 1; this.shot = slow ? 'orbit' : ['flyby', 'track', 'flyby', 'orbit', 'track'][this.shotN % 5]; this.cineT = this.shot === 'flyby' ? 9 : 7;
+        const sd = Math.random() < .5 ? -1 : 1; this.shotSide = sd;
+        if (this.shot === 'flyby') { this.cine = p.clone().addScaledVector(fm.vel, 5).add(V(sd * (50 + Math.random() * 80), 6 + Math.random() * 40, (Math.random() - .5) * 60)); const g = this.world.groundAt(this.cine.x, this.cine.z).h; this.cine.y = Math.max(this.cine.y, g + 3); }
+        else this.cine = p.clone(); this.orbA = Math.random() * 6.28;
+      }
+      const hd = fm.attitude().hdg * D2R, fh = V(Math.sin(hd), 0, -Math.cos(hd)), rh = V(Math.cos(hd), 0, Math.sin(hd));
+      if (this.shot === 'track') { cam.position.copy(p).addScaledVector(rh, this.shotSide * 28).addScaledVector(fh, 22).add(V(0, 3, 0)); fovT = 48; }
+      else if (this.shot === 'orbit') { this.orbA += dt * .25; cam.position.copy(p).add(V(Math.cos(this.orbA) * 38, 7, Math.sin(this.orbA) * 38)); fovT = 50; }
+      else { cam.position.copy(this.cine); const d = this.cine.distanceTo(p); fovT = Math.max(6, Math.min(55, 2 * Math.atan(16 / d) / D2R)); }
+      const gy = this.world.groundAt(cam.position.x, cam.position.z).h; if (cam.position.y < gy + 2) cam.position.y = gy + 2;
+      cam.up.set(0, 1, 0); cam.lookAt(p);
+    }
+    cam.fov += (fovT - cam.fov) * Math.min(1, dt * 6); cam.updateProjectionMatrix();
+  }
+  // ---------------- HUD ----------------
+  sp(v) { const p = v.clone().project(this.cam); const c = this.app.hudCv; return { x: (p.x + 1) / 2 * c.width, y: (1 - p.y) / 2 * c.height, vis: p.z < 1 && p.z > -1 && Math.abs(p.x) < 1.05 && Math.abs(p.y) < 1.05, z: p.z, nx: p.x, ny: p.y }; }
+  drawHUD() {
+    const cv = this.app.hudCv, c = this.app.hudCtx, W = cv.width, H = cv.height; c.clearRect(0, 0, W, H); const fm = this.fm; if (fm.crashed) return;
+    const s = H / 900, cx = W / 2, cy = H * .47, R = H * .26; const ck = this.mode === 'cockpit', le = this.lookEff || { x: 0, y: 0 }, looking = Math.abs(le.x) < .2 && Math.abs(le.y) < .2;
+    const col = this.m.time === 'night' ? 'rgba(120,255,170,.95)' : '#46ff8c'; c.strokeStyle = col; c.fillStyle = col; c.lineWidth = Math.max(1.5, 1.8 * s); c.shadowColor = 'rgba(0,18,6,1)'; c.shadowBlur = 5 * s;
+    c.font = `700 ${Math.round(16 * s)}px Rajdhani, "Noto Sans TC", sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle';
+    const att = fm.attitude(); const P = fm.pos, cam = this.cam.position;
+    if (ck && looking) { // 俯仰梯
+      c.save(); c.beginPath(); c.rect(cx - R * 1.05, cy - R * 1.05, R * 2.1, R * 2.1); c.clip(); const h = att.hdg * D2R;
+      const dirAt = (dh, p) => V(Math.sin(h + dh) * Math.cos(p), Math.sin(p), -Math.cos(h + dh) * Math.cos(p)).multiplyScalar(5000).add(cam);
+      for (let pd = -85; pd <= 85; pd += 5) { const p = pd * D2R; const a = this.sp(dirAt(-.05, p)), b = this.sp(dirAt(.05, p)), m = this.sp(dirAt(0, p)); if (m.z > 1 || m.z < -1) continue; if (Math.abs(m.y - cy) > R * 1.4) continue;
+        const ang = att.roll; c.save(); c.translate(m.x, m.y); c.rotate(ang); const w = (pd === 0 ? 2.2 : pd % 10 ? .55 : 1) * R * .42, gap = R * .14; if (pd < 0) c.setLineDash([8 * s, 6 * s]);
+        c.beginPath(); c.moveTo(-w, pd < 0 ? -6 * s : 6 * s); c.lineTo(-w, 0); c.lineTo(-gap, 0); c.moveTo(gap, 0); c.lineTo(w, 0); c.lineTo(w, pd < 0 ? -6 * s : 6 * s); if (pd === 0) { c.moveTo(-w * 2, 0); c.lineTo(w * 2, 0); } c.stroke(); c.setLineDash([]);
+        if (pd && !(pd % 10)) { c.fillText(Math.abs(pd), -w - 16 * s, 0); c.fillText(Math.abs(pd), w + 16 * s, 0); } c.restore(); }
+      c.restore();
+      const bs = this.sp(fm.forward.clone().multiplyScalar(3000).add(cam)); c.beginPath(); c.moveTo(bs.x - 14 * s, bs.y); c.lineTo(bs.x - 6 * s, bs.y + 6 * s); c.lineTo(bs.x, bs.y); c.lineTo(bs.x + 6 * s, bs.y + 6 * s); c.lineTo(bs.x + 14 * s, bs.y); c.stroke();
+    }
+    if (fm.speed > 20 && (ck ? looking : true)) { const fp = this.sp(fm.vel.clone().normalize().multiplyScalar(3000).add(cam)); if (fp.vis) { c.beginPath(); c.arc(fp.x, fp.y, 7 * s, 0, 7); c.moveTo(fp.x - 7 * s, fp.y); c.lineTo(fp.x - 18 * s, fp.y); c.moveTo(fp.x + 7 * s, fp.y); c.lineTo(fp.x + 18 * s, fp.y); c.moveTo(fp.x, fp.y - 7 * s); c.lineTo(fp.x, fp.y - 14 * s); c.stroke(); } }
+    // 航向帶
+    const ty = cy - R - 34 * s; c.save(); c.beginPath(); c.rect(cx - R * .9, ty - 22 * s, R * 1.8, 40 * s); c.clip();
+    for (let d = Math.floor(att.hdg / 5) * 5 - 40; d <= att.hdg + 40; d += 5) { const x = cx + (d - att.hdg) * R * .9 / 30; c.beginPath(); c.moveTo(x, ty + 8 * s); c.lineTo(x, ty + (d % 10 ? 13 : 17) * s); c.stroke(); if (!(d % 10)) c.fillText(String(((d % 360) + 360) % 360 / 10 | 0).padStart(2, '0'), x, ty - 4 * s); }
+    c.restore(); c.beginPath(); c.moveTo(cx, ty + 20 * s); c.lineTo(cx - 6 * s, ty + 28 * s); c.lineTo(cx + 6 * s, ty + 28 * s); c.closePath(); c.stroke();
+    // 空速與高度
+    const box = (x, y, txt, label) => { c.strokeRect(x - 42 * s, y - 15 * s, 84 * s, 30 * s); c.font = `700 ${Math.round(21 * s)}px Rajdhani, sans-serif`; c.fillText(txt, x, y + 1); c.font = `600 ${Math.round(13 * s)}px Rajdhani, "Noto Sans TC", sans-serif`; c.fillText(label, x, y - 26 * s); };
+    const agl = P.y - Math.max(0, this.world.groundAt(P.x, P.z).h) - (fm.gear ? GEAR_H : .9);
+    box(cx - R - 50 * s, cy, Math.round(fm.speed * KT), 'KT'); box(cx + R + 50 * s, cy, Math.round(P.y * FT).toLocaleString(), 'FT');
+    c.font = `600 ${Math.round(14 * s)}px Rajdhani, "Noto Sans TC", sans-serif`; const mach = fm.speed / (340 - Math.min(45, P.y * .004));
+    c.textAlign = 'left'; c.fillText(`G ${fm.g.toFixed(1)}`, cx - R - 88 * s, cy + 42 * s); c.fillText(`M ${mach.toFixed(2)}`, cx - R - 88 * s, cy + 62 * s); c.fillText(`α ${(fm.alpha / D2R).toFixed(0)}°`, cx - R - 88 * s, cy + 82 * s);
+    if (agl < 1500 && !fm.onGround) c.fillText(`R ${Math.round(agl * FT)}`, cx + R + 10 * s, cy + 42 * s);
+    const vsp = fm.vel.y * 196.85; c.fillText(`VS ${vsp > 0 ? '+' : ''}${Math.round(vsp / 10) * 10}`, cx + R + 10 * s, cy + 62 * s);
+    const thrP = Math.round(fm.throttle * 100); c.fillText(`THR ${thrP}%${fm.throttle > .9 ? ' AB' : ''}`, cx + R + 10 * s, cy + 82 * s);
+    c.textAlign = 'center'; const st = []; if (fm.gear) st.push('GEAR'); if (this.inp.brake) st.push('BRK'); if (this.inp.airbrake) st.push('SPDBRK'); st.push(`FUEL ${Math.round(100 * fm.fuel / this.jet.fm.fuel)}%`); c.fillText(st.join('   '), cx, cy + R + 30 * s);
+    // 航點標記
+    if (this.bp) { const bp = this.bp; const d = Math.hypot(bp.x - P.x, bp.z - P.z); const m = this.sp(bp); const lab = d > 1000 ? `${(d / 1000).toFixed(1)} km` : `${d.toFixed(0)} m`;
+      if (m.vis) { c.beginPath(); c.moveTo(m.x, m.y - 10 * s); c.lineTo(m.x + 10 * s, m.y); c.lineTo(m.x, m.y + 10 * s); c.lineTo(m.x - 10 * s, m.y); c.closePath(); c.stroke(); c.fillText(lab, m.x, m.y + 22 * s); }
+      else { let a = Math.atan2(-m.ny, m.nx); if (m.z > 1) a += Math.PI; const ex = cx + Math.cos(a) * R * 1.25, ey = cy + Math.sin(a) * R * 1.25; c.save(); c.translate(ex, ey); c.rotate(a); c.beginPath(); c.moveTo(14 * s, 0); c.lineTo(-6 * s, -9 * s); c.lineTo(-6 * s, 9 * s); c.closePath(); c.fill(); c.restore(); c.fillText(lab, ex, ey + 20 * s); } }
+    // 隊友與目標
+    c.font = `600 ${Math.round(12 * s)}px "Noto Sans TC", sans-serif`;
+    for (const w of this.wing) { if (w.landed || !w.model.visible) continue; const m = this.sp(w.k.pos); const d = w.k.pos.distanceTo(P); if (m.vis && d > 60 && d < 15000) { c.fillStyle = w.d.color; c.fillText(`${w.d.call} ${d > 1000 ? (d / 1000).toFixed(1) + 'km' : d.toFixed(0) + 'm'}`, m.x, m.y - 16 * s); } }
+    c.fillStyle = col;
+    if (this.transport) { const m = this.sp(this.transport.k.pos); if (m.vis) { c.fillStyle = '#8fe9ff'; c.fillText('運輸機', m.x, m.y - 18 * s); c.fillStyle = col; } }
+    if (this.aggr) for (const a of this.aggr) { if (a.out || !a.m.visible) continue; const m = this.sp(a.k.pos); const tg = a === this.target; c.strokeStyle = '#ff6b6b'; c.fillStyle = '#ff6b6b';
+      if (m.vis) { const sz = (tg ? 20 : 13) * s; if (tg) { c.lineWidth = 2.5 * s; c.beginPath(); c.moveTo(m.x, m.y - sz * 1.3); c.lineTo(m.x + sz * 1.3, m.y); c.lineTo(m.x, m.y + sz * 1.3); c.lineTo(m.x - sz * 1.3, m.y); c.closePath(); c.stroke(); } else c.strokeRect(m.x - sz, m.y - sz, sz * 2, sz * 2);
+        if (a.lock > 0) { c.beginPath(); c.arc(m.x, m.y, sz * 1.8, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, a.lock / (a.need || 3))); c.stroke(); c.font = `800 ${Math.round(15 * s)}px Rajdhani, sans-serif`; c.fillText('LOCK', m.x, m.y - sz * 2.2); }
+        c.font = `600 ${Math.round(12 * s)}px "Noto Sans TC", sans-serif`; c.fillText(`${tg ? '目標 ' : ''}假想敵 ${(a.dist / 1000).toFixed(1)}km`, m.x, m.y + sz * 1.3 + 14 * s); c.lineWidth = Math.max(1.5, 1.8 * s); }
+      else if (tg) { let an = Math.atan2(-m.ny, m.nx); if (m.z > 1) an += Math.PI; const ex = cx + Math.cos(an) * R * 1.5, ey = cy + Math.sin(an) * R * 1.5; c.save(); c.translate(ex, ey); c.rotate(an); c.beginPath(); c.moveTo(18 * s, 0); c.lineTo(-8 * s, -12 * s); c.lineTo(-8 * s, 12 * s); c.closePath(); c.fill(); c.restore();
+        c.font = `700 ${Math.round(13 * s)}px "Noto Sans TC", sans-serif`; c.fillText(`敵機 ${(a.dist / 1000).toFixed(1)}km`, ex, ey + 24 * s); }
+      c.strokeStyle = col; c.fillStyle = col; }
+    if (this.aggr && this.target && ck && looking) { const cone = this.simple ? 30 : (this.app.save.settings.easy ? 10 : 7); const rr = Math.tan(Math.min(cone, 34) * D2R) / Math.tan(this.cam.fov * D2R / 2) * H / 2; c.beginPath(); c.arc(cx, cy, rr, 0, 7); c.setLineDash([4, 6]); c.stroke(); c.setLineDash([]); }
+    // 自動化狀態
+    const auto = this.autoTO ? '自動起飛' : this.chasing ? '自動追擊敵機' : this.autoLand ? `自動降落・${this.autoLand.phase === 'final' ? '五邊下滑道' : '飛往五邊'}` : this.autoNav ? '自動飛往航點' : '';
+    if (auto) { c.fillStyle = '#7fe3ff'; c.font = `800 ${Math.round(17 * s)}px "Noto Sans TC", sans-serif`; c.fillText(`◆ ${auto}`, cx, cy - R - 62 * s); c.fillStyle = col; }
+    if (this.target && !this.chasing && this.simple && Math.floor(this.t * 2) % 2) { c.fillStyle = '#ffb3b3'; c.font = `700 ${Math.round(15 * s)}px "Noto Sans TC", sans-serif`; c.fillText('按住 E（手把 A）自動追擊目標', cx, cy + R + 56 * s); c.fillStyle = col; }
+    c.font = `600 ${Math.round(14 * s)}px Rajdhani, "Noto Sans TC", sans-serif`;
+    // 降落輔助（ILS）
+    if (!fm.onGround && fm.gear) { let best = null, bd = 16000; for (const b of Object.values(BASES)) { for (const sg of [1, -1]) { const tx = b.x - b.fx * 1250 * sg, tz = b.z - b.fz * 1250 * sg; const d = Math.hypot(P.x - tx, P.z - tz); const along = -((P.x - tx) * b.fx + (P.z - tz) * b.fz) * sg; if (d < bd && along > 300) { bd = d; best = { b, sg, tx, tz, along, lat: ((P.x - tx) * b.rx + (P.z - tz) * b.rz) * sg }; } } }
+      if (best) { const gs = best.b.elev + best.along * Math.tan(3 * D2R) + GEAR_H; const gdev = Math.max(-1, Math.min(1, (P.y - gs) / 60)), ldev = Math.max(-1, Math.min(1, best.lat / 150)); const bx = cx + R * .55, by = cy + R * .55, L = 40 * s;
+        c.strokeRect(bx - L, by - L, L * 2, L * 2); c.beginPath(); c.moveTo(bx - L, by + gdev * L); c.lineTo(bx + L, by + gdev * L); c.moveTo(bx - ldev * L, by - L); c.lineTo(bx - ldev * L, by + L); c.stroke(); c.fillText(`ILS ${best.b.name.replace('基地', '')} ${(best.along / 1000).toFixed(1)}km`, bx, by + L + 14 * s); } }
+    // 警告
+    c.font = `800 ${Math.round(26 * s)}px "Noto Sans TC", Rajdhani, sans-serif`; const blink = (this.t * 3 | 0) % 2; const warn = [];
+    if (fm.stall && !fm.onGround) warn.push('失速 STALL'); const tti = fm.vel.y < -15 ? agl / -fm.vel.y : 99; if (tti < 6 && agl < 1500 && !fm.onGround) warn.push('拉起 PULL UP');
+    if (this.threat || this.threatT > 1) warn.push(`被鎖定 ${Math.min(100, this.threatT / 5 * 100).toFixed(0)}%`); if (fm.fuel / this.jet.fm.fuel < .15) warn.push('低油量 BINGO');
+    if (warn.length && blink) { c.fillStyle = '#ff5a4f'; warn.forEach((w, i) => c.fillText(w, cx, cy - R * .55 + i * 32 * s)); }
+    if (warn.length && blink && (warn[0].includes('STALL') || warn.some(w => w.includes('PULL'))) && this.t % .4 < .02) this.app.sound.tone(warn[0].includes('STALL') ? 520 : 760, .15, 'square', .05);
+    if (fm.onGround && !this.over && fm.speed < 2 && this.t < 30) { c.fillStyle = '#fff'; c.font = `600 ${Math.round(16 * s)}px "Noto Sans TC", sans-serif`; c.fillText(this.simple ? '按 W（或 ↑、Shift、手把 RT）自動起飛，飛機會自己加速並拉起' : '推油門（R / Shift / 手把 RT）開始滑跑，速度約 140 節時輕拉（S / 搖桿後拉）離地', cx, H * .8); }
+  }
+  ui(dt) {
+    this.uiT = (this.uiT || 0) - dt; if (this.uiT > 0) return; this.uiT = .1; const $ = this.app.$; const fm = this.fm;
+    $('#mTitle').textContent = this.m.title; $('#mObj').innerHTML = this.obj.map((o, i) => `<li class="${o.done ? 'done' : i === this.oi ? 'cur' : ''}">${esc(o.text)}</li>`).join('');
+    $('#radioLog').innerHTML = this.radioLog.filter(r => this.t - r.t < 14).map(r => `<div><b style="color:${r.color}">${esc(r.who)}</b>${esc(r.text)}</div>`).join('');
+    $('#wingList').innerHTML = this.wing.map(w => `<div><i style="background:${w.d.color}"></i><b>${esc(w.d.call)}</b><span>${esc(w.status)}</span><small>${COMMANDS[w.cmd]}</small></div>`).join('') || '<div class="muted">單機任務</div>';
+    $('#cmdBar').innerHTML = this.wing.length ? COMMANDS.map((c, i) => `<span class="${i === this.cmd ? 'on' : ''}">${i + 1} ${c}</span>`).join('') : '';
+    $('#flightHint').style.opacity = this.helpT > 0 ? 1 : 0;
+    $('#viewTag').textContent = VIEWN[this.mode] + '・C 切換・滾輪縮放';
+    this.drawRadar();
+    const cp = this.cockpit.userData; if (this.mode === 'cockpit') { cp.rt.needsUpdate = true; const g = cp.pc.getContext('2d'); g.fillStyle = '#031208'; g.fillRect(0, 0, 256, 256); g.fillStyle = '#7dffb0'; g.font = 'bold 20px Rajdhani, sans-serif';
+      [['ENG', `${Math.round(fm.throttle * 100)}%${fm.throttle > .9 ? ' AB' : ''}`], ['FUEL', `${Math.round(fm.fuel)}`], ['GEAR', fm.gear ? 'DOWN' : 'UP'], ['G', fm.g.toFixed(1)], ['ALT', `${Math.round(fm.pos.y * FT)}`], ['TIME', `${(this.flyT / 60 | 0)}:${String(this.flyT % 60 | 0).padStart(2, '0')}`]].forEach(([k, v], i) => { g.fillText(k, 20, 40 + i * 36); g.fillText(v, 120, 40 + i * 36); }); cp.pt.needsUpdate = true; }
+  }
+  drawRadar() {
+    const cv = this.app.radar, g = cv.getContext('2d'), N = cv.width, c = N / 2, fm = this.fm; const range = this.app.radarRange || 40000, k = (N * .46) / range; const att = fm.attitude(), h = att.hdg * D2R;
+    const fx = Math.sin(h), fz = -Math.cos(h), rx = Math.cos(h), rz = Math.sin(h); const tr = (x, z) => { const dx = x - fm.pos.x, dz = z - fm.pos.z; return [c + (dx * rx + dz * rz) * k, c - (dx * fx + dz * fz) * k]; };
+    g.fillStyle = 'rgba(3,14,10,.92)'; g.fillRect(0, 0, N, N); g.save(); g.beginPath(); g.arc(c, c, N * .48, 0, 7); g.clip();
+    g.strokeStyle = 'rgba(90,255,160,.18)'; g.lineWidth = 1; for (let r = 1; r <= 3; r++) { g.beginPath(); g.arc(c, c, N * .46 * r / 3, 0, 7); g.stroke(); }
+    g.strokeStyle = 'rgba(160,220,190,.55)'; g.lineWidth = 1.4; for (const P of this.world.coast) { g.beginPath(); for (let i = 0; i < P.length; i += 2) { const [x, y] = tr(P[i], P[i + 1]); i ? g.lineTo(x, y) : g.moveTo(x, y); } g.closePath(); g.stroke(); }
+    g.fillStyle = '#9fd3ff'; g.font = `${N * .05}px "Noto Sans TC"`; g.textAlign = 'center';
+    for (const b of Object.values(BASES)) { const [x, y] = tr(b.x, b.z); g.fillRect(x - 3, y - 3, 6, 6); if (range <= 40000) g.fillText(b.name.replace('基地', ''), x, y - 8); }
+    if (this.bp) { const [x, y] = tr(this.bp.x, this.bp.z); g.strokeStyle = '#5dd6ff'; g.lineWidth = 2; g.beginPath(); g.moveTo(x, y - 7); g.lineTo(x + 7, y); g.lineTo(x, y + 7); g.lineTo(x - 7, y); g.closePath(); g.stroke(); }
+    const dot = (p, col, r = 4) => { const [x, y] = tr(p.x, p.z); g.fillStyle = col; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); };
+    for (const o of this.obj) if (o.ships && !o.done) for (const s of o.ships) dot(s.g.position, s.id ? '#6b7d6f' : '#ffe08a', 3.5);
+    if (this.rescue) { const o = this.obj.find(q => q.k === 'search'); if (o && o.found) dot(this.rescue, '#ff9a4a', 5); }
+    for (const w of this.wing) if (!w.landed) dot(w.k.pos, w.d.color, 3.5);
+    if (this.transport) dot(this.transport.k.pos, '#8fe9ff', 5); if (this.aggr) for (const a of this.aggr) if (!a.out) dot(a.k.pos, '#ff5a5a', 4.5);
+    g.restore(); g.fillStyle = '#7dffb0'; g.beginPath(); g.moveTo(c, c - 8); g.lineTo(c - 6, c + 6); g.lineTo(c + 6, c + 6); g.closePath(); g.fill();
+    g.font = `bold ${N * .055}px Rajdhani`; g.textAlign = 'left'; g.fillText(`${range / 1000} km`, 8, N - 8); g.textAlign = 'right'; g.fillText(`HDG ${String(Math.round(att.hdg)).padStart(3, '0')}`, N - 8, 16);
+  }
+}
+export function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
