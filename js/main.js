@@ -237,18 +237,20 @@ function stamp() { const d = new Date(); return `${d.getFullYear()}/${d.getMonth
 function applySave(d) { if (!d || d.v !== 1) throw new Error('格式不符'); const fresh = defSave(); for (const k of Object.keys(save)) delete save[k]; Object.assign(save, fresh, d); save.settings = Object.assign(fresh.settings, d.settings);
   for (const n of NPCS) save.npcs[n.id] = Object.assign({ skill: n.skill, form: n.form, bond: 20, sorties: 0 }, d.npcs && d.npcs[n.id]); delete save.savedAt; input.s = save.settings; sound.setVol(save.settings.vol); persist(); setQuality(); if (!flight) setupShowroom(); }
 let delArm = {};
+function discardFlight() { if (!flight) return; flight.dispose(); flight = null; paused = false; hist = ['menu']; $('#flightUI').classList.remove('on'); hudCtx.clearRect(0, 0, hudCv.width, hudCv.height); setupShowroom(); }
 $('#slotList').onclick = e => { const b = e.target.closest('button'); if (!b) return; sound.click();
   if (b.dataset.save) { const n = +b.dataset.save; if (!save.pilot) return slotMsg('請先建立飛行員再存檔', false); const old = readSlot(n);
     if (old && delArm['s' + n] !== true) { delArm['s' + n] = true; setTimeout(() => delArm['s' + n] = false, 6000); return slotMsg(`欄位 ${n} 已有存檔，再按一次「存檔」覆蓋。`, false); }
     try { localStorage.setItem(slotKey(n), JSON.stringify(Object.assign({}, save, { savedAt: stamp() }))); delArm['s' + n] = false; renderSaves(`已存到欄位 ${n}`); } catch (err) { slotMsg('存檔失敗：瀏覽器不允許儲存', false); } }
-  if (b.dataset.load) { const n = +b.dataset.load; const d = readSlot(n); if (!d) return; if (flight) return slotMsg('請先結束目前任務再讀檔（暫停選單 → 放棄任務）', false);
+  if (b.dataset.load) { const n = +b.dataset.load; const d = readSlot(n); if (!d) return slotMsg(`欄位 ${n} 是空的`, false);
+    if (flight) { if (!delArm['l' + n]) { delArm['l' + n] = true; setTimeout(() => delArm['l' + n] = false, 6000); return slotMsg(`目前正在任務中。再按一次「讀檔」會結束這次任務（不計入紀錄）並讀取欄位 ${n}。`, false); } delArm['l' + n] = false; discardFlight(); }
     try { applySave(d); renderSaves(`已讀取欄位 ${n}：${d.pilot ? d.pilot.name : ''}`); banner('讀檔完成', `${d.pilot ? d.pilot.name : ''}・${RANKS[save.rank].name}`, 1800); } catch (err) { slotMsg('讀檔失敗：' + err.message, false); } }
   if (b.dataset.del) { const n = +b.dataset.del; if (!delArm['d' + n]) { delArm['d' + n] = true; setTimeout(() => delArm['d' + n] = false, 6000); return slotMsg(`再按一次「刪除」確認刪除欄位 ${n}。`, false); }
     try { localStorage.removeItem(slotKey(n)); } catch (err) { } delArm['d' + n] = false; renderSaves(`已刪除欄位 ${n}`); } };
 $('#fileSave').onclick = () => { if (!save.pilot) return slotMsg('請先建立飛行員再存檔', false); const data = JSON.stringify(Object.assign({}, save, { savedAt: stamp() }), null, 1);
   try { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], { type: 'application/json' })); a.download = `蒼穹守望存檔_${save.pilot.name}_${new Date().toISOString().slice(0, 10)}.json`; document.body.appendChild(a); a.click(); a.remove(); slotMsg('已下載存檔檔案，若沒看到下載，請到「遊戲設定 → 複製存檔代碼」備份。'); }
   catch (err) { slotMsg('此環境不允許下載，請改用「遊戲設定 → 複製存檔代碼」。', false); } };
-$('#fileLoad').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; if (flight) return slotMsg('請先結束目前任務再讀檔', false);
+$('#fileLoad').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; if (flight) discardFlight();
   try { const d = JSON.parse(await f.text()); applySave(d); renderSaves(`已讀取存檔檔案：${d.pilot ? d.pilot.name : ''}`); banner('讀檔完成', RANKS[save.rank].name, 1800); } catch (err) { slotMsg('檔案格式不正確，請選擇蒼穹守望的存檔檔案。', false); } };
 
 // ---------- 控制設定 ----------
