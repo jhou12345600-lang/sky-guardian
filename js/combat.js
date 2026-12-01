@@ -1,0 +1,178 @@
+// 空戰系統：不明機攔截驅離、敵機、假想敵、機槍、飛彈、熱焰彈、受損
+import * as THREE from 'three';
+import { buildJet, KinAircraft } from './aircraft.js';
+
+const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), D2R = Math.PI / 180;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const segDist = (a, b, p) => { const ab = b.clone().sub(a); const t = clamp(p.clone().sub(a).dot(ab) / Math.max(1e-6, ab.lengthSq()), 0, 1); return a.clone().addScaledVector(ab, t).distanceTo(p); };
+let MSL_GEO, MSL_MAT;
+
+export class Combat {
+  constructor(fl) {
+    this.fl = fl; this.scene = fl.scene; const S = fl.app.save.settings; this.simple = S.simple !== false; this.easy = S.easy;
+    this.enemies = []; this.missiles = []; this.bullets = []; this.ebullets = [];
+    this.mslMax = Math.round((fl.jet.fm.missiles || 4) * (this.simple ? 1.5 : 1)); this.msl = this.mslMax; this.ammoMax = this.simple ? 1020 : 510; this.ammo = this.ammoMax;
+    this.weapon = 'gun'; this.hp = 100; this.flares = 30; this.fireCD = 0; this.mslCD = 0; this.lockT = 0; this.warn = 0; this.kills = 0; this.roe = false; this.mslFired = 0; this.hits = 0; this.stat = { hit: 0, decoy: 0, timeout: 0, ground: 0 };
+    this.tr = this.lines(0xffd27a, 320); this.etr = this.lines(0xff6a5a, 240);
+    if (!MSL_GEO) { MSL_GEO = new THREE.CylinderGeometry(.09, .09, 3, 8); MSL_GEO.rotateX(Math.PI / 2); MSL_MAT = new THREE.MeshStandardMaterial({ color: 0xe8e8e8, roughness: .5, metalness: .3 }); }
+  }
+  lines(color, n) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 6), 3)); g.setDrawRange(0, 0);
+    const l = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color, transparent: true, opacity: .95, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, toneMapped: false })); l.frustumCulled = false; this.scene.add(l); return l; }
+  dispose() { this.scene.remove(this.tr, this.etr); for (const m of this.missiles) this.scene.remove(m.mesh); }
+  get rank() { return this.fl.app.save.rank; }
+  // kind：drill 假想敵（訓練判定）／unknown 不明機（需驅離）／hostile 敵機
+  spawn(kind, n, center, opt = {}) {
+    const fm = this.fl.fm; const list = [];
+    for (let i = 0; i < n; i++) {
+      const m = buildJet(kind === 'drill' ? 'aggr' : 'enemy', { serial: kind === 'drill' ? '假想敵' : '', seed: 40 + i + this.enemies.length, noRoundel: kind !== 'drill' }); this.fl.add(m);
+      const k = new KinAircraft(m, 240); const side = (i - (n - 1) / 2) * 1400;
+      const toP = fm.pos.clone().sub(center).setY(0).normalize(); const r = V(-toP.z, 0, toP.x);
+      k.pos.copy(center).addScaledVector(r, side).add(V(0, (opt.alt || 6000) + i * 250 - center.y, 0)); k.pos.y = Math.max(k.pos.y, 1500);
+      const head = opt.toward ? opt.toward.clone().sub(k.pos).setY(0).normalize() : toP; k.vel.copy(head).multiplyScalar(kind === 'unknown' ? 220 : 260); k.orient(V(), 1);
+      const e = { k, m, kind, hp: 100, alive: true, out: false, dead: false, skill: clamp(.45 + this.rank * .045 + Math.random() * .1, .4, .95), msl: kind === 'hostile' ? 2 : kind === 'drill' ? 2 : 0, mslCD: 10 + Math.random() * 10, gunCD: 0,
+        shadow: 0, willTurn: kind === 'unknown' && Math.random() < (opt.hostileChance || 0), goal: opt.toward ? opt.toward.clone() : null, jink: 1, jt: 0, flare: true, id: this.enemies.length };
+      this.enemies.push(e); list.push(e);
+    }
+    return list;
+  }
+  get active() { return this.enemies.filter(e => e.alive && !e.out && !e.dead); }
+  get threats() { return this.enemies.filter(e => e.alive && !e.out && !e.dead && e.kind !== 'unknown'); }
+  // ---------------- 每幀更新 ----------------
+  update(dt, inp) {
+    const fl = this.fl, fm = fl.fm, W = fl.world, snd = fl.app.sound; const myF = fm.forward.clone();
+    // 自動選擇目標
+    let best = null, bs = 1e9; for (const e of this.active) { const d = e.k.pos.clone().sub(fm.pos); const dist = d.length(); const ang = Math.acos(clamp(myF.dot(d.normalize()), -1, 1)); e.dist = dist; e.ang = ang;
+      const sc = ang * 2 + dist / 4000 + (e.kind === 'unknown' ? 1.5 : 0); if (sc < bs) { bs = sc; best = e; } }
+    if (!this.target || !this.target.alive || this.target.out || this.target.dead || (best && best !== this.target && bs < (this.target.ang * 2 + this.target.dist / 4000) - .4)) this.target = best;
+    fl.target = this.target;
+    // 武器切換
+    if (inp.weaponSwitch) { this.weapon = this.weapon === 'gun' ? 'msl' : 'gun'; fl.bannerMsg(this.weapon === 'gun' ? '武器：機槍' : '武器：飛彈', this.weapon === 'gun' ? `彈藥 ${this.ammo} 發・目標在瞄準圈內會自動修正彈道` : `剩餘 ${this.msl} 枚・鎖定目標後發射`, 1300); snd.click(); }
+    // 飛彈鎖定
+    const t = this.target, mCone = (this.simple ? 35 : this.easy ? 25 : 18) * D2R; const canLock = t && !fm.onGround && t.dist > 500 && t.dist < 9000 && t.ang < mCone;
+    if (this.weapon === 'msl' && canLock) { const before = this.lockT; this.lockT = Math.min(1.2, this.lockT + dt); if (before < 1.2 && this.lockT >= 1.2) snd.tone(1600, .25, 'sine', .06); else if (fl.t % .25 < dt && this.lockT < 1.2) snd.tone(900, .05, 'square', .04); }
+    else this.lockT = Math.max(0, this.lockT - dt * 2);
+    this.locked = this.lockT >= 1.2 ? t : null;
+    // 開火
+    this.fireCD -= dt; this.mslCD -= dt;
+    const gCone = (this.simple ? 25 : this.easy ? 14 : 9) * D2R; this.gunReady = !!(t && t.kind !== 'unknown' && t.dist < 1600 && t.ang < gCone);
+    if (inp.fire && !fm.onGround && !fl.over && this.simple && ((this.weapon === 'gun' && !this.gunReady) || (this.weapon === 'msl' && !this.locked))) { // 簡易模式：自動瞄準就緒才開火
+      if (fl.t - (this.hintT || -9) > 1.2) { this.hintT = fl.t; fl.bannerMsg(this.weapon === 'gun' ? (t && t.kind === 'unknown' ? '不可對不明機開火' : '機槍未就緒') : '飛彈鎖定中…', this.weapon === 'gun' ? '目標進入 1.6 公里內、瞄準圈內會自動開火' : '把目標放進虛線圈約 1 秒即可鎖定', 900); } }
+    else if (inp.fire && !fm.onGround && !fl.over) {
+      if (this.weapon === 'gun' && this.ammo > 0) { while (this.fireCD <= 0 && this.ammo > 0) { this.fireCD += .05; this.ammo = Math.max(0, this.ammo - 5); this.gunShot(fm.pos, fm.forward.clone(), V(0, 1, 0).applyQuaternion(fm.q), fm.vel, 'player'); if (Math.random() < .5) snd.burst(.04, .06, 700); } }
+      const guiding = this.simple && this.locked && this.missiles.some(x => x.owner === 'player' && x.target === this.locked && !x.decoy);
+      if (this.weapon === 'msl' && this.mslCD <= 0 && this.msl > 0 && guiding && fl.t - (this.hintT || -9) > 1.2) { this.hintT = fl.t; fl.bannerMsg('飛彈導引中', '等這枚飛彈命中或被騙開再發射下一枚', 900); }
+      if (this.weapon === 'msl' && this.mslCD <= 0 && this.msl > 0 && !guiding) { this.msl--; this.mslCD = .9; this.mslFired++; this.launch(fm.pos.clone().addScaledVector(V(0, -1, 0).applyQuaternion(fm.q), 1.2), fm.vel, fm.forward.clone(), this.locked, 'player', null); snd.burst(.6, .25, 300);
+        fl.bannerMsg(this.locked ? '飛彈發射！' : '飛彈發射（未鎖定）', this.locked ? '已鎖定目標，飛彈自動導引' : '沒有鎖定，飛彈直線飛行', 1000); }
+      if (this.weapon === 'gun' && this.ammo <= 0 && fl.t % 1 < dt) fl.bannerMsg('機槍彈藥用完', '按 R 切換飛彈', 900);
+      if (this.weapon === 'msl' && this.msl <= 0 && fl.t % 1 < dt) fl.bannerMsg('飛彈用完', '按 R 切換機槍', 900);
+    }
+    if (this.fireCD < 0) this.fireCD = 0;
+    this.updateEnemies(dt); this.updateBullets(dt); this.updateMissiles(dt);
+    this.drawLines(this.tr, this.bullets); this.drawLines(this.etr, this.ebullets);
+  }
+  gunShot(pos, fwd, up, vel, owner, shooter) {
+    const fl = this.fl; const muzzle = pos.clone().addScaledVector(fwd, 6).addScaledVector(up, .4); let dir = fwd.clone();
+    const t = owner === 'player' ? this.target : shooter && shooter.gunTarget; const cone = owner === 'player' ? (this.simple ? 25 : this.easy ? 14 : 9) * D2R : 10 * D2R;
+    if (t && t.alive && !t.dead) { const lp = this.leadPoint(muzzle, vel, t.k.pos, t.k.vel); if (lp) { const to = lp.sub(muzzle).normalize(); if (Math.acos(clamp(to.dot(fwd), -1, 1)) < cone) dir = to; } } // 自動瞄準（彈道修正，含本機速度）
+    const sp = owner === 'player' ? .004 : .012; dir.add(V((Math.random() - .5) * sp, (Math.random() - .5) * sp, (Math.random() - .5) * sp)).normalize();
+    this.bullets.push({ p: muzzle, v: dir.multiplyScalar(1050).add(vel), t: 0, owner, shooter });
+    if (this.bullets.length > 300) this.bullets.shift();
+  }
+  leadPoint(muzzle, vel, tp, tv) { const rv = tv.clone().sub(vel); let t = tp.distanceTo(muzzle) / 1050; if (t > 1.6) return null; for (let i = 0; i < 3; i++) { const rel = tp.clone().sub(muzzle).addScaledVector(rv, t); t = rel.length() / 1050; } return muzzle.clone().add(tp.clone().sub(muzzle).addScaledVector(rv, t)); }
+  enemyShot(e, target) { const k = e.k; const muzzle = k.pos.clone().addScaledVector(k.vel.clone().normalize(), 6); const tp = target.pos; const d = tp.distanceTo(muzzle);
+    const lead = tp.clone().addScaledVector(target.vel, d / 1000); const err = (this.simple ? 3.5 : this.easy ? 2.4 : 1.6) * (1.3 - e.skill) * D2R * 3; const dir = lead.sub(muzzle).normalize().add(V((Math.random() - .5) * err, (Math.random() - .5) * err, (Math.random() - .5) * err)).normalize();
+    this.ebullets.push({ p: muzzle, v: dir.multiplyScalar(1000).add(k.vel), t: 0, e }); if (this.ebullets.length > 240) this.ebullets.shift(); }
+  updateBullets(dt) {
+    const fl = this.fl, fm = fl.fm;
+    for (const b of this.bullets) { const a = b.p.clone(); b.p.addScaledVector(b.v, dt); b.t += dt; if (b.t > 1.8) { b.dead = true; continue; }
+      for (const e of this.enemies) { if (!e.alive || e.dead || e.out && e.kind === 'drill') continue; if (Math.abs(e.k.pos.x - b.p.x) > 200 || Math.abs(e.k.pos.z - b.p.z) > 200) continue;
+        if (segDist(a, b.p, e.k.pos) < 9) { b.dead = true; this.damage(e, 9, b.owner === 'player' ? 'player' : b.shooter); break; } } }
+    this.bullets = this.bullets.filter(b => !b.dead);
+    for (const b of this.ebullets) { const a = b.p.clone(); b.p.addScaledVector(b.v, dt); b.t += dt; if (b.t > 1.6) { b.dead = true; continue; }
+      if (!fm.onGround && segDist(a, b.p, fm.pos) < 8) { b.dead = true; this.hurtPlayer(this.simple ? 2 : 4, b.e); continue; }
+      for (const w of fl.wing) if (!w.landed && w.state === 'air' && segDist(a, b.p, w.k.pos) < 8) { b.dead = true; w.dmg = (w.dmg || 0) + 3; break; } }
+    this.ebullets = this.ebullets.filter(b => !b.dead);
+  }
+  drawLines(l, arr) { const P = l.geometry.attributes.position.array; const n = Math.min(arr.length, P.length / 6); for (let i = 0; i < n; i++) { const b = arr[i]; const tail = b.p.clone().addScaledVector(b.v, -.025); P.set([b.p.x, b.p.y, b.p.z, tail.x, tail.y, tail.z], i * 6); }
+    l.geometry.setDrawRange(0, n * 2); l.geometry.attributes.position.needsUpdate = true; }
+  launch(pos, vel, dir, target, owner, shooter) {
+    const mesh = new THREE.Mesh(MSL_GEO, MSL_MAT); mesh.position.copy(pos); this.scene.add(mesh);
+    this.missiles.push({ pos: pos.clone(), vel: vel.clone().addScaledVector(dir, 40), spd: vel.length() + 40, target, owner, shooter, t: 0, mesh, decoy: null, warned: false });
+  }
+  tgtOf(m) { const fm = this.fl.fm; if (m.target === 'player') return { pos: fm.pos, vel: fm.vel, alive: !fm.crashed && !this.fl.over }; if (m.target && m.target.k) return { pos: m.target.k.pos, vel: m.target.k.vel, alive: m.target.alive && !m.target.dead && !m.target.out }; if (m.target && m.target.wing) return { pos: m.target.wing.k.pos, vel: m.target.wing.k.vel, alive: !m.target.wing.landed }; return null; }
+  updateMissiles(dt) {
+    const fl = this.fl, fm = fl.fm, W = fl.world; this.warn = 0;
+    for (const m of this.missiles) {
+      m.t += dt; m.spd = Math.min(780, m.spd + 160 * dt); const T = this.tgtOf(m); let aim = null;
+      if (m.decoy) aim = m.decoy; else if (T && T.alive) { const d = T.pos.distanceTo(m.pos); aim = T.pos.clone().addScaledVector(T.vel, clamp(d / m.spd, 0, 3)); }
+      const dir = m.vel.clone().normalize();
+      if (aim && m.t > .25) { const want = aim.clone().sub(m.pos).normalize(); const ang = Math.acos(clamp(dir.dot(want), -1, 1)); const maxT = (m.owner === 'enemy' ? (this.simple ? .9 : this.easy ? 1.1 : 1.3) : 1.6) * dt; dir.lerp(want, ang > 1e-4 ? Math.min(1, maxT / ang) : 1).normalize(); }
+      m.vel.copy(dir).multiplyScalar(m.spd); m.pos.addScaledVector(m.vel, dt); m.mesh.position.copy(m.pos); m.mesh.lookAt(m.pos.clone().add(dir));
+      if (fl.t % .04 < dt) fl.grey.emit(m.pos.clone(), V(0, 1, 0), 3, 2.2, 3);
+      // 熱焰彈誘餌
+      if (T && T.alive && !m.decoy) { const d = T.pos.distanceTo(m.pos);
+        if (m.target === 'player') { this.warn = Math.max(this.warn, 1 - d / 8000); if (!m.warned) { m.warned = true; fl.say('雷達', '飛彈警告！做大 G 轉彎，自動熱焰彈待命。', '#ff9d9d'); }
+          if (d < 1300 && !m.flareTried && this.flares > 0) { m.flareTried = true; this.flares -= 2; this.flareFx(fm.pos); if (Math.random() < (this.simple ? .8 : this.easy ? .65 : .5) + (fm.g > 6 ? .15 : 0)) m.decoy = fm.pos.clone().add(V(0, -60, 0)).addScaledVector(fm.vel, -.5); } }
+        else if (m.target && m.target.k && d < 1300 && !m.flareTried) { m.flareTried = true; const e = m.target; if (e.flare && Math.random() < .12 + e.skill * .22) { e.flare = false; this.flareFx(e.k.pos); m.decoy = e.k.pos.clone().add(V(0, -60, 0)).addScaledVector(e.k.vel, -.5); } } }
+      // 命中
+      if (T && T.alive && !m.decoy && segDist(m.pos.clone().addScaledVector(m.vel, -dt), m.pos, T.pos) < 22) { m.dead = true; if (m.owner === 'player') this.stat.hit++; this.boom(m.pos, 1); if (m.target === 'player') this.hurtPlayer(this.simple ? 45 : 70, m.shooter); else if (m.target.k) this.damage(m.target, 100, m.owner === 'player' ? 'player' : m.shooter); else if (m.target.wing) m.target.wing.dmg = 100; }
+      if (m.decoy && m.pos.distanceTo(m.decoy) < 40) { m.dead = true; if (m.owner === 'player') this.stat.decoy++; this.boom(m.pos, .5); if (m.target === 'player') fl.bannerMsg('閃避成功', '熱焰彈騙開飛彈', 1000); }
+      if (!m.dead && (m.t > 14 || m.pos.y < Math.max(0, W.heightAt(m.pos.x, m.pos.z)))) { m.dead = true; if (m.owner === 'player') this.stat[m.t > 14 ? 'timeout' : 'ground']++; this.boom(m.pos, .5); }
+      if (m.dead) this.scene.remove(m.mesh);
+    }
+    this.missiles = this.missiles.filter(m => !m.dead);
+    if (this.warn > 0 && fl.t % (.5 - this.warn * .35) < dt) fl.app.sound.tone(1400, .08, 'square', .06);
+  }
+  flareFx(p) { for (let i = 0; i < 6; i++) this.fl.fire.emit(p.clone().add(V((Math.random() - .5) * 8, -i * 4, (Math.random() - .5) * 8)), V((Math.random() - .5) * 20, -30, (Math.random() - .5) * 20), 6, 1.6, 1); }
+  boom(p, s = 1) { const fl = this.fl; for (let i = 0; i < 8 * s; i++) fl.fire.emit(p.clone(), V((Math.random() - .5) * 40, (Math.random() - .5) * 40, (Math.random() - .5) * 40), 14 * s, .9, 3); for (let i = 0; i < 5 * s; i++) fl.grey.emit(p.clone(), V((Math.random() - .5) * 10, 6, (Math.random() - .5) * 10), 20 * s, 4, 3);
+    const d = p.distanceTo(fl.cam.position); if (d < 6000) fl.app.sound.burst(.5, .3 * (1 - d / 6000), 160); }
+  damage(e, dmg, by) {
+    const fl = this.fl; if (e.dead || e.out) return; if (e.kind === 'unknown' && !e.hostileNow) { if (by === 'player') { this.roe = true; fl.say('管制', '停止射擊！對方未表明敵意，你違反了交戰規則。', '#ff9d9d'); fl.finish(false, '違反交戰規則：對不明機開火'); } return; }
+    if (by === 'player') this.hits++;
+    e.hp -= dmg; if (e.hp > 0) { if (e.hp < 50 && !e.smoking) e.smoking = true; return; }
+    e.alive = e.kind !== 'drill'; e.lastBy = by;
+    if (e.kind === 'drill') { e.out = true; e.alive = true; e.outT = 0; if (by === 'player') { this.kills++; fl.bannerMsg('判定擊落！', '假想敵退出演習', 1600); } else if (by && by.d) { by.kills++; fl.say(by.d.call, by.d.lines.kill, by.d.color); } fl.app.sound.tone(1600, .3, 'sine', .07); return; }
+    e.dead = true; e.alive = false; e.fallV = e.k.vel.clone(); this.boom(e.k.pos, 1.2);
+    if (by === 'player') { this.kills++; fl.bannerMsg('擊落敵機！', `本任務擊落 ${this.kills} 架`, 1800); fl.app.input.rumble(.5, .7, 300); } else if (by && by.d) { by.kills++; fl.say(by.d.call, `${by.d.call}，擊落一架！`, by.d.color); }
+  }
+  hurtPlayer(dmg, by) {
+    const fl = this.fl; if (fl.over) return; this.hp = Math.max(0, this.hp - dmg); fl.app.input.rumble(.8, .5, 200); this.hitFlash = 1;
+    const drill = by && by.kind === 'drill';
+    if (this.hp <= 0) { if (drill) { fl.say('演習管制', '你已被假想敵判定擊落，退出演習。', '#ff9d9d'); fl.finish(false, '演習中被判定擊落'); }
+      else { fl.say('塔台', '跳傘！跳傘！搜救隊已出發。', '#9fd3ff'); this.boom(fl.fm.pos, 1); fl.fm.crash('被敵機擊落，彈射逃生'); } }
+  }
+  // ---------------- 敵機 AI ----------------
+  updateEnemies(dt) {
+    const fl = this.fl, fm = fl.fm, W = fl.world; const easyK = this.simple ? .75 : this.easy ? .9 : 1.1;
+    for (const e of this.enemies) {
+      const k = e.k;
+      if (e.dead) { if (e.m.visible) { e.fallV.y -= 9.81 * dt; k.pos.addScaledVector(e.fallV, dt); e.m.rotation.z += dt * 2; if (fl.t % .06 < dt) { fl.fire.emit(k.pos.clone(), V(0, 4, 0), 8, .6, 2); fl.grey.emit(k.pos.clone(), V(0, 3, 0), 14, 5, 3); }
+          if (k.pos.y < Math.max(0, W.heightAt(k.pos.x, k.pos.z)) + 2) { this.boom(k.pos, 1.5); e.m.visible = false; } } continue; }
+      if (e.out) { e.outT = (e.outT || 0) + dt; const away = e.exitDir || (e.exitDir = k.pos.clone().sub(fm.pos).setY(0).normalize()); k.steer(k.pos.clone().addScaledVector(away, 6000).setY(Math.max(k.pos.y, 3000) + 300), 280, dt, 3, W);
+        if (e.kind === 'drill' && fl.t % .3 < dt) fl.grey.emit(k.pos.clone(), V(0, 2, 0), 6, 3, 3); if (e.outT > 40 || k.pos.distanceTo(fm.pos) > 30000) e.m.visible = false; fl.flames(e.m, k.thr); continue; }
+      if (e.smoking && fl.t % .15 < dt) fl.grey.emit(k.pos.clone(), V(0, 2, 0), 5, 2, 2);
+      const to = fm.pos.clone().sub(k.pos); const dist = to.length(); const kf = k.vel.clone().normalize();
+      if (e.kind === 'unknown' && !e.hostileNow) { // 不明機：飛往目標，玩家伴飛監控即可驅離
+        const goal = e.goal || fm.pos; if (Math.hypot(goal.x - k.pos.x, goal.z - k.pos.z) < 4000) e.goal = k.pos.clone().add(V(Math.cos(fl.t * .05 + e.id) * 8000, 0, Math.sin(fl.t * .05 + e.id) * 8000));
+        k.steer(V(goal.x, Math.max(goal.y || 6000, 1500), goal.z), 220, dt, 2.5, W); fl.flames(e.m, k.thr);
+        if (dist < 2000 && !fm.onGround) { e.shadow += dt; if (!e.warnSaid) { e.warnSaid = true; fl.say('管制', '已接近不明機。保持 2 公里內伴飛監控並廣播警告。', '#cfd8e3'); } }
+        if (e.shadow >= 15) { if (e.willTurn) { e.hostileNow = true; e.kind = 'hostile'; e.msl = 2; e.mslCD = 3; fl.say('管制', '警告！不明機開啟火控雷達轉向攻擊，允許開火！', '#ff9d9d'); fl.bannerMsg('對方轉為敵對！', '允許開火：選擇機槍或飛彈攻擊', 2200); }
+          else { e.out = true; e.outT = 0; fl.say('管制', '不明機已轉向離開，驅離成功。', '#9fd3ff'); fl.bannerMsg('驅離成功', '不明機轉向離開', 1600); } }
+        continue; }
+      // 戰鬥機 AI（假想敵與敵機）
+      let tgt = { pos: fm.pos, vel: fm.vel, isPlayer: true }; const wings = fl.wing.filter(w => w.state === 'air' && !w.landed && !w.rtb);
+      if (wings.length && Math.random() < dt * .05) e.prefWing = Math.random() < .35 ? wings[(Math.random() * wings.length) | 0] : null; if (e.prefWing && wings.includes(e.prefWing)) tgt = { pos: e.prefWing.k.pos, vel: e.prefWing.k.vel, wing: e.prefWing };
+      const tto = tgt.pos.clone().sub(k.pos); const tdist = tto.length();
+      const threatened = fm.forward.dot(k.pos.clone().sub(fm.pos).normalize()) > .88 && dist < 3000; e.jt -= dt; if (threatened && e.jt < 0) { e.jink = Math.random() < .5 ? -1 : 1; e.jt = 1.5 + Math.random() * 2; }
+      let aim = tgt.pos.clone().addScaledVector(tgt.vel, Math.min(2, tdist / 450)); if (threatened) { const side = V(0, 1, 0).cross(kf).normalize().multiplyScalar(e.jink * 3000); aim = k.pos.clone().addScaledVector(kf, 1500).add(side).add(V(0, (Math.random() - .5) * 700, 0)); }
+      k.steer(aim, 260 + e.skill * 50, dt, (5 + e.skill * 2.5) * easyK, W); fl.flames(e.m, k.thr);
+      if (fm.onGround || fl.over) continue;
+      const tang = Math.acos(clamp(kf.dot(tto.clone().normalize()), -1, 1));
+      // 機槍
+      e.gunCD -= dt; if (tdist < 950 && tang < 8 * D2R && e.gunCD <= 0) { e.gunCD = .09; this.enemyShot(e, tgt); if (Math.random() < .3) fl.app.sound.burst(.04, .03, 600); }
+      // 飛彈
+      e.mslCD -= dt; if (e.msl > 0 && e.mslCD <= 0 && tdist > 1500 && tdist < 7000 && tang < 20 * D2R) { e.msl--; e.mslCD = (this.simple ? 22 : 14) + Math.random() * 10;
+        this.launch(k.pos.clone(), k.vel, kf.clone(), tgt.isPlayer ? 'player' : { wing: tgt.wing }, 'enemy', e); if (!tgt.isPlayer) fl.say(tgt.wing.d.call, `${tgt.wing.d.call}遭飛彈攻擊，閃避中！`, tgt.wing.d.color); }
+    }
+  }
+}

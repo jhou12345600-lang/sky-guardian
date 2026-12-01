@@ -8,7 +8,7 @@ import { buildJet, GEAR_H } from './aircraft.js';
 import { Flight, esc } from './flight.js';
 import { Input, AXIS_FUNCS, BTN_FUNCS, defaultPadMap } from './input.js';
 import { Sound } from './audio.js';
-import { JETS, BASES, RANKS, NPCS, MISSION_TYPES, INTL } from './data.js';
+import { JETS, BASES, RANKS, NPCS, MISSION_TYPES, INTL, STAGE_POOLS } from './data.js';
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const D2R = Math.PI / 180, KEY = 'skyguardian_tw_v1';
@@ -143,12 +143,12 @@ function updateGlobe(dt) { if (!globe) return; gCam.position.set(0, 0, gZoom); g
 function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 function genMissions() {
   const R = rng(save.day * 7919 + save.missions * 31 + 7); const pick = a => a[(R() * a.length) | 0]; const home = JETS[save.jet].home;
-  let types = Object.entries(MISSION_TYPES).filter(([, t]) => t.minRank <= save.rank).map(([k]) => k); types.sort(() => R() - .5); types = types.slice(0, 4);
+  let types = [...new Set(STAGE_POOLS[save.rank].slice().sort(() => R() - .5))].slice(0, 4);
   if (save.rank === 0 && !types.includes('pattern')) types[0] = 'pattern';
   const conf = { pattern: [['dawn', 'day', 'dusk'], ['clear', 'clear', 'cloudy'], 1], patrol: [save.rank >= 2 ? ['day', 'dusk', 'night', 'dawn'] : ['day', 'dawn', 'dusk'], ['clear', 'cloudy'], 2], sea: [['day', 'dusk', 'dawn'], ['clear', 'cloudy'], 1],
-    weather: [['day', 'dusk'], save.rank >= 2 ? ['cloudy', 'storm'] : ['cloudy'], 1], night: [['night'], ['clear', 'cloudy'], 1], rescue: [['day', 'dawn'], ['clear', 'cloudy'], 3], formation: [['day', 'dawn'], ['clear'], 2], drill: [['day', 'dusk'], ['clear', 'cloudy'], 2], escort: [['day', 'dusk'], ['clear', 'cloudy'], 1] };
+    weather: [['day', 'dusk'], save.rank >= 2 ? ['cloudy', 'storm'] : ['cloudy'], 1], night: [['night'], ['clear', 'cloudy'], 1], rescue: [['day', 'dawn'], ['clear', 'cloudy'], 3], formation: [['day', 'dawn'], ['clear'], 2], drill: [['day', 'dusk'], ['clear', 'cloudy'], 2], escort: [['day', 'dusk'], ['clear', 'cloudy'], 2], intercept: [save.rank >= 4 ? ['day', 'dusk', 'night', 'dawn'] : ['day', 'dawn', 'dusk'], ['clear', 'cloudy'], 2], cap: [['day', 'dusk', 'dawn'], ['clear', 'cloudy'], 3] };
   const out = types.map((t, i) => { const [ts, ws, mw] = conf[t]; const base = R() < .6 ? home : pick(Object.keys(BASES)); const T = MISSION_TYPES[t];
-    return { id: `${save.day}-${i}`, type: t, base, time: pick(ts), weather: pick(ws), maxWing: mw, title: `${T.name}・${BASES[base].name}`, desc: T.desc, xp: 60 + save.rank * 15 + i * 10 }; });
+    return { id: `${save.day}-${i}`, type: t, base, time: pick(ts), weather: pick(ws), maxWing: mw, title: `${T.name}・${BASES[base].name}`, desc: T.desc + (['patrol', 'sea', 'night', 'weather', 'escort'].includes(t) && save.rank >= 3 ? '（本階段任務中可能出現不明機）' : ''), xp: 60 + save.rank * 15 + i * 10 }; });
   if (checkReady()) { const nx = RANKS[save.rank + 1]; out.unshift({ id: 'chk' + save.day, type: 'check', checkType: save.rank >= 2 ? 'patrol' : 'pattern', check: true, base: home, time: 'day', weather: save.rank >= 4 ? 'cloudy' : 'clear', maxWing: save.rank >= 3 ? 2 : 1,
     title: `升階考核：${nx.name}`, desc: `通過本次考核飛行（總評 80 分以上且安全落地），即可晉升為「${nx.name}」。`, xp: 300 }); }
   return out;
@@ -165,9 +165,9 @@ $('#mAccept').onclick = () => { curMission = missions[selM]; openBrief(curMissio
 let wingSel = [];
 function openBrief(m) { show('brief'); const B = BASES[m.base]; $('#bTitle').textContent = m.title; $('#bSub').textContent = `${B.name}（${B.wing}）・${TIME[m.time]}・${WX[m.weather]}`; $('#bDesc').textContent = m.desc;
   const T = m.check ? m.checkType : m.type; const objs = { pattern: ['起飛', '離場邊、側風邊、順風邊、五邊航線', '降落'], patrol: ['起飛', '依序通過 3 個巡邏航點', '返場降落'], sea: ['起飛', '飛往巡邏海域', '低空識別 3 艘船隻', '返場降落'], weather: ['起飛', '在惡劣天候中通過 2 個航點', '返場降落'],
-    night: ['起飛', '夜間通過 2 個航點', '夜間降落'], rescue: ['起飛', '飛往最後已知位置', '找到信號煙並盤旋 20 秒', '返場降落'], formation: ['起飛', '到領隊右後方僚機位置', '保持隊形 75 秒', '返場降落'], drill: ['起飛', '進入海上訓練空域', '以 HUD 鎖定判定擊退假想敵', '返場降落'], escort: ['起飛', '與運輸機會合', '護送至目的地基地', '返場降落'] }[T];
-  $('#bObj').innerHTML = objs.map(o => `<li>${o}</li>`).join(''); $('#bKV').innerHTML = `<dt>機型</dt><dd>${JETS[save.jet].name}</dd><dt>出發基地</dt><dd>${B.name}</dd><dt>天候</dt><dd>${TIME[m.time]}・${WX[m.weather]}</dd><dt>操作</dt><dd>${save.settings.simple !== false ? '簡易操作（自動油門・自動瞄準）' : '專業操作'}・${save.settings.easy ? '一般' : '擬真'}</dd>${m.check ? '<dt>合格標準</dt><dd>總評 80 分以上且安全落地</dd>' : ''}`;
-  const sorted = NPCS.slice().sort((a, b) => save.npcs[b.id].bond - save.npcs[a.id].bond); wingSel = sorted.slice(0, m.maxWing).map(n => n.id); if (T === 'formation' && !wingSel.length) wingSel = [NPCS[0].id]; drawWing(m); $('#bKeys').innerHTML = save.settings.simple !== false ? '簡易操作：W/S 爬升俯衝、A/D 轉彎、Shift 加速、空白鍵 減速、<b>按住 E 自動追擊瞄準敵機</b>、N 自動航點、L 自動返航降落、C 或 F1–F4 切換視角、滾輪縮放、按住 Q 看目標、X 回頭看、1–6 隊友指令、P 暫停。起飛與起落架全自動。' : '專業操作：W/S 俯仰、A/D 滾轉、Q/E 方向舵、R/F 油門（T 後燃器）、G 起落架、B 煞車、空白鍵 減速板、C 視角、按住 V 自動追擊、N 自動航點、L 自動返航降落、1–6 隊友指令、P 暫停。'; }
+    night: ['起飛', '夜間通過 2 個航點', '夜間降落'], rescue: ['起飛', '飛往最後已知位置', '找到信號煙並盤旋 20 秒', '返場降落'], formation: ['起飛', '到領隊右後方僚機位置', '保持隊形 75 秒', '返場降落'], drill: ['起飛', '進入海上訓練空域', '用機槍或飛彈（訓練彈）判定擊落假想敵', '返場降落'], escort: ['起飛', '與運輸機會合', '護送至目的地基地' + (save.rank >= 5 ? '（可能遭敵機攔截）' : ''), '返場降落'], intercept: ['起飛', '飛往攔截空域', '靠近不明機 2 公里內伴飛 15 秒驅離（不可對不明機開火）', '若對方轉為敵對：允許開火擊落', '返場降落'], cap: ['起飛', '進入空中戰鬥巡邏空域', '與隊友擊落全部敵機', '返場降落'] }[T];
+  $('#bObj').innerHTML = objs.map(o => `<li>${o}</li>`).join(''); $('#bKV').innerHTML = `<dt>機型</dt><dd>${JETS[save.jet].name}</dd><dt>出發基地</dt><dd>${B.name}</dd><dt>天候</dt><dd>${TIME[m.time]}・${WX[m.weather]}</dd><dt>武裝</dt><dd>機槍 ${save.settings.simple !== false ? 1020 : 510} 發・飛彈 ${Math.round((JETS[save.jet].fm.missiles || 4) * (save.settings.simple !== false ? 1.5 : 1))} 枚・熱焰彈 30</dd><dt>任務階段</dt><dd>第 ${save.rank + 1} 階・${RANKS[save.rank].name}</dd><dt>操作</dt><dd>${save.settings.simple !== false ? '簡易操作（自動油門・自動瞄準）' : '專業操作'}・${save.settings.easy ? '一般' : '擬真'}</dd>${m.check ? '<dt>合格標準</dt><dd>總評 80 分以上且安全落地</dd>' : ''}`;
+  const sorted = NPCS.slice().sort((a, b) => save.npcs[b.id].bond - save.npcs[a.id].bond); wingSel = sorted.slice(0, m.maxWing).map(n => n.id); if (T === 'formation' && !wingSel.length) wingSel = [NPCS[0].id]; drawWing(m); $('#bKeys').innerHTML = save.settings.simple !== false ? '簡易操作：W/S 爬升俯衝、A/D 轉彎、Shift 加速、F 減速、<b>空白鍵 開火、R 切換機槍／飛彈、按住 E 自動追擊瞄準敵機</b>、N 自動航點、L 自動返航降落、C 或 F1–F4 切換視角、滾輪縮放、按住 Q 看目標、X 回頭看、1–6 隊友指令、P 暫停。起飛與起落架全自動。' : '專業操作：W/S 俯仰、A/D 滾轉、Q/E 方向舵、R/F 油門（T 後燃器）、G 起落架、B 煞車、Z 減速板、空白鍵 開火、Y 切換武器、C 視角、按住 V 自動追擊、N 自動航點、L 自動返航降落、1–6 隊友指令、P 暫停。'; }
 function drawWing(m) { $('#bWingHint').textContent = `（最多 ${m.maxWing} 名，已選 ${wingSel.length}）${(m.check ? m.checkType : m.type) === 'formation' ? '・第一位擔任領隊' : ''}`;
   $('#bWing').innerHTML = NPCS.map(n => { const s = save.npcs[n.id]; return `<button data-n="${n.id}" class="${wingSel.includes(n.id) ? 'sel' : ''}"><div class="nm"><i style="background:${n.color}"></i>${n.call}・${n.name}</div><div class="muted" style="font-size:13px">${n.role}</div>
   <div class="stat"><span>技術</span><div class="pbar"><i style="width:${s.skill * 100}%"></i></div><span class="num">${Math.round(s.skill * 100)}</span></div><div class="stat"><span>默契</span><div class="pbar"><i style="width:${s.bond}%;background:var(--gold)"></i></div><span class="num">${Math.round(s.bond)}</span></div><div class="muted" style="font-size:12px">同飛 ${s.sorties} 次</div></button>`; }).join(''); }
@@ -184,7 +184,7 @@ $('#pAbort').onclick = () => { paused = false; show('flight'); flight.finish(fal
 // ---------- 結算與升階 ----------
 function debrief(r) {
   const S = save, m = r.m; let promoted = false, checkFail = false;
-  S.missions++; if (r.ok) S.success++; S.hours += r.hours; S.safetySum += r.safety; S.formSum += r.form;
+  S.missions++; if (r.ok) S.success++; S.kills = (S.kills || 0) + (m.type === 'drill' ? 0 : r.kills); S.hours += r.hours; S.safetySum += r.safety; S.formSum += r.form;
   if (m.check) { if (r.ok && r.total >= 80) { S.rank = Math.min(9, S.rank + 1); S.rankMissions = 0; promoted = true; } else checkFail = true; } else if (r.ok) S.rankMissions++;
   for (const w of r.wing) { const sv = S.npcs[w.id], d = NPCS.find(n => n.id === w.id); sv.sorties++; sv.bond = Math.max(0, Math.min(100, sv.bond + (r.ok ? 3 + (r.form > 80 ? 2 : 0) : -2) - (r.crashed ? 5 : 0))); sv.skill = Math.min(.98, sv.skill + d.growth * (r.ok ? 1 : .4)); sv.form = Math.min(.98, sv.form + d.growth * .6); }
   S.history.unshift({ d: S.day, t: m.title, ok: r.ok, total: r.total, h: +r.hours.toFixed(1) }); S.history = S.history.slice(0, 30); S.day++; persist();
@@ -193,7 +193,7 @@ function debrief(r) {
   const sc = [['任務完成度', r.obj], ['飛行安全', r.safety], ['編隊合作', r.form], ['降落評分', r.land]];
   $('#dScores').innerHTML = sc.map(([k, v]) => `<div><small>${k}</small><div class="v num" style="color:${v >= 80 ? 'var(--hud)' : v >= 60 ? '#ffd27a' : '#ff9b8f'}">${v}</div></div>`).join('');
   const notes = []; notes.push(`飛行時間 ${Math.floor(r.timeS / 60)} 分 ${Math.round(r.timeS % 60)} 秒（計入飛行時數 ${r.hours.toFixed(1)} 小時）・最大 G ${r.maxG.toFixed(1)}`);
-  if (r.vs !== null) notes.push(`著陸下降率 ${r.vs.toFixed(1)} m/s`); if (r.kills) notes.push(`模擬命中 ${r.kills} 架`);
+  if (r.vs !== null) notes.push(`著陸下降率 ${r.vs.toFixed(1)} m/s`); if (r.kills) notes.push(`${m.type === 'drill' ? '判定擊落' : '擊落'} ${r.kills} 架${r.msl ? `・發射飛彈 ${r.msl} 枚` : ''}`); if (r.roe) notes.push('<b style="color:#ffb4a8">違反交戰規則：不可對未表明敵意的不明機開火。</b>'); if (r.wingShot) notes.push(`隊友被擊落 ${r.wingShot} 架（已彈射逃生）`);
   for (const p of r.pen) notes.push(`扣分：${p.why}${p.c > 1 ? ` ×${p.c}` : ''}`);
   for (const w of r.wing) { const d = NPCS.find(n => n.id === w.id); notes.push(`<span style="color:${d.color}">${d.call}</span>：默契 ${Math.round(save.npcs[w.id].bond)}${w.kills ? `・命中 ${w.kills}` : ''}${r.ok ? `・「${d.lines.good}」` : ''}`); }
   if (checkFail) notes.push('<b style="color:#ffb4a8">考核未通過：總評需 80 分以上並安全落地，可在任務中心再次挑戰。</b>');
@@ -205,7 +205,7 @@ function careerReqHTML() { const r = reqs(); if (!r) return `<p>你已是<b styl
   return `<p style="margin-top:0">目前：<b style="color:var(--gold)">${RANKS[save.rank].name}</b>　下一階：<b>${nx.name}</b></p><div class="req">${r.map(([k, v, ok, p]) => `<span>${k}<div class="pbar"><i style="width:${Math.min(100, p * 100)}%;background:${ok ? 'var(--hud)' : 'var(--sky)'}"></i></div></span><span class="num ${ok ? 'ok' : 'no'}">${v} ${ok ? '✓' : ''}</span>`).join('')}</div>
   <p style="font-size:14px;margin-bottom:0">${checkReady() ? '<b style="color:var(--gold)">升階考核已開放！</b>到任務中心挑戰考核飛行。' : '條件全部達成後，任務中心會出現升階考核。'}</p>`; }
 $('#dNext').onclick = () => show('map'); $('#dRetry').onclick = () => { if (curMission) openBrief(curMission); };
-function renderCareer() { const p = save.pilot; $('#cSub').textContent = p ? `${p.name}「${p.call}」・總任務 ${save.missions}・成功 ${save.success}・飛行時數 ${save.hours.toFixed(1)} 小時` : '尚未建立飛行員';
+function renderCareer() { const p = save.pilot; $('#cSub').textContent = p ? `${p.name}「${p.call}」・總任務 ${save.missions}・成功 ${save.success}・擊落 ${save.kills || 0} 架・飛行時數 ${save.hours.toFixed(1)} 小時` : '尚未建立飛行員';
   $('#cReq').innerHTML = careerReqHTML(); $('#cLadder').innerHTML = ladderHTML();
   $('#cNpc').innerHTML = NPCS.map(n => { const s = save.npcs[n.id]; return `<div class="stat" style="grid-template-columns:120px minmax(0,1fr) 40px"><span><i style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${n.color};margin-right:6px"></i>${n.call}・${n.name}</span><div class="pbar"><i style="width:${s.bond}%;background:var(--gold)"></i></div><span class="num">${Math.round(s.bond)}</span></div>`; }).join('');
   $('#cHist').innerHTML = '<tr><th>天</th><th>任務</th><th>結果</th><th class="r">總評</th><th class="r">時數</th></tr>' + (save.history.map(h => `<tr><td class="num">${h.d}</td><td>${esc(h.t)}</td><td style="color:${h.ok ? 'var(--hud)' : '#ff9b8f'}">${h.ok ? '成功' : '失敗'}</td><td class="r num">${h.total}</td><td class="r num">${h.h}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">尚無紀錄，到任務中心接下第一個任務吧。</td></tr>'); }

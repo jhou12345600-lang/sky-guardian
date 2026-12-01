@@ -157,7 +157,7 @@ table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:6px 8px;b
 </nav>
 <div class="pilotCard glass" id="pilotCard"></div>
 <aside class="news glass"><h3>基地公告</h3><ul>
-<li>新功能：簡易操作（自動油門、自動起降）與自動瞄準敵機，按住 E 或手把 A 自動追擊。</li><li>第一階段開放：三種戰機、六座空軍基地、起降與巡邏任務、NPC 編隊。</li>
+<li>新功能：敵情任務！攔截驅離不明機、空中戰鬥巡邏；機槍與飛彈都能自動瞄準，R 切換武器、空白鍵開火。</li><li>第一階段開放：三種戰機、六座空軍基地、起降與巡邏任務、NPC 編隊。</li>
 <li>升階非常緩慢：每一階需完成 8～15 次任務並通過考核飛行。</li>
 <li>國際交流訓練將於後續階段開放，可在世界地圖預覽盟國訓練場。</li></ul></aside>
 <div class="foot"><span><span class="key">↑↓</span>選擇</span><span><span class="key">Enter</span><span class="key">A</span>確定</span><span><span class="key">Esc</span><span class="key">B</span>返回</span></div>
@@ -231,13 +231,13 @@ table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:6px 8px;b
 <div class="grid2"><div class="card glass"><h3 id="padName">尚未偵測到手把或搖桿</h3><div id="axMap"></div><div id="btMap" style="margin-top:14px"></div>
 <div style="display:flex;gap:10px;margin-top:14px"><button class="btn ghost" id="padReset">恢復預設對應</button></div></div>
 <div class="card glass"><h3>簡易操作（預設）</h3><table><tr><th>動作</th><th>鍵盤</th><th>手把</th></tr>
-<tr><td>爬升／俯衝</td><td>W / S</td><td>左搖桿上下</td></tr><tr><td>左右轉彎</td><td>A / D</td><td>左搖桿左右</td></tr><tr><td>加速／減速</td><td>Shift／空白鍵</td><td>RT／LT</td></tr>
+<tr><td>爬升／俯衝</td><td>W / S</td><td>左搖桿上下</td></tr><tr><td>左右轉彎</td><td>A / D</td><td>左搖桿左右</td></tr><tr><td>加速／減速</td><td>Shift／F</td><td>RT／LT</td></tr><tr><td><b>開火</b></td><td>空白鍵（按住連發）</td><td>RB</td></tr><tr><td><b>切換機槍／飛彈</b></td><td>R</td><td>LB</td></tr>
 <tr><td><b>自動追擊瞄準敵機</b></td><td>按住 E</td><td>按住 A</td></tr><tr><td>自動飛往航點</td><td>N</td><td>X</td></tr><tr><td>自動返航降落（任何距離）</td><td>L</td><td>十字鍵 ↓</td></tr>
-<tr><td>切換視角（4 種）</td><td>C 或 F1–F4</td><td>Y</td></tr><tr><td>縮放鏡頭</td><td>滑鼠滾輪</td><td>—</td></tr><tr><td>看向目標</td><td>按住 Q</td><td>按住 R3</td></tr><tr><td>回頭看</td><td>按住 X</td><td>—</td></tr><tr><td>環顧四周</td><td>拖曳滑鼠（放開自動回正）</td><td>右搖桿</td></tr><tr><td>隊友指令</td><td>1–6</td><td>LB／RB 選擇、十字鍵 ↑ 送出</td></tr><tr><td>暫停</td><td>P / Esc</td><td>Start</td></tr></table>
-<p class="muted" style="font-size:13px">簡易操作會自動起飛、收放起落架、控制油門；敵機會自動被選為目標，鎖定圈放寬到 30°。</p>
+<tr><td>切換視角（4 種）</td><td>C 或 F1–F4</td><td>Y</td></tr><tr><td>縮放鏡頭</td><td>滑鼠滾輪</td><td>—</td></tr><tr><td>看向目標</td><td>按住 Q</td><td>按住 R3</td></tr><tr><td>回頭看</td><td>按住 X</td><td>—</td></tr><tr><td>環顧四周</td><td>拖曳滑鼠（放開自動回正）</td><td>右搖桿</td></tr><tr><td>隊友指令</td><td>1–6</td><td>十字鍵 ←／→ 選擇、↑ 送出</td></tr><tr><td>暫停</td><td>P / Esc</td><td>Start</td></tr></table>
+<p class="muted" style="font-size:13px">簡易操作會自動起飛、收放起落架、控制油門。敵機會自動被選為目標：機槍在瞄準圈內自動修正彈道，飛彈對準目標約 1 秒自動鎖定後發射；被飛彈追蹤時會自動投放熱焰彈。</p>
 <h3 style="margin-top:16px">專業操作</h3><table><tr><th>動作</th><th>按鍵</th></tr>
 <tr><td>俯仰</td><td>W / S 或 ↑ / ↓</td></tr><tr><td>滾轉</td><td>A / D 或 ← / →</td></tr><tr><td>方向舵（地面轉向）</td><td>Q / E</td></tr><tr><td>油門</td><td>R / F（或 Shift、= / -）</td></tr><tr><td>後燃器</td><td>T</td></tr>
-<tr><td>起落架</td><td>G</td></tr><tr><td>煞車／減速板</td><td>B／空白鍵（按住）</td></tr><tr><td>視角切換</td><td>C 或 F1–F4（駕駛艙／近距追尾／遠距追尾／電影）</td></tr><tr><td>環顧四周</td><td>拖曳滑鼠、滾輪縮放、Tab 看目標、X 回頭看</td></tr>
+<tr><td>起落架</td><td>G</td></tr><tr><td>煞車／減速板</td><td>B／Z（按住）</td></tr><tr><td>開火／切換武器</td><td>空白鍵／Y</td></tr><tr><td>視角切換</td><td>C 或 F1–F4（駕駛艙／近距追尾／遠距追尾／電影）</td></tr><tr><td>環顧四周</td><td>拖曳滑鼠、滾輪縮放、Tab 看目標、X 回頭看</td></tr>
 <tr><td>自動追擊／航點／降落</td><td>按住 V／N／L</td></tr><tr><td>隊友指令</td><td>1 保持編隊・2 跟隨・3 協助巡邏・4 協助搜索・5 返回基地・6 緊急支援</td></tr><tr><td>雷達距離</td><td>M</td></tr><tr><td>暫停</td><td>P / Esc</td></tr></table></div></div></div></div>
 
 <div id="saves" class="screen"><div class="page"><div class="topbar"><div><h2>存檔／讀檔</h2><div class="muted">保存飛行員職涯：階級、飛行時數、任務紀錄、隊友默契與設定。任務中途存檔只會保存職涯進度，不含飛行中的位置。</div></div><button class="btn ghost" data-back>返回</button></div>

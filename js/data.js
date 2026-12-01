@@ -11,7 +11,7 @@ export const JETS = {
     desc: '第四聯隊與第五聯隊的主力機種。線傳飛控反應靈敏、滾轉快速，推力與操控最均衡，適合各類任務，新手與老手都好上手。',
     serial: '6672', home: 'chiayi',
     stats: { 速度: 86, 機動: 92, 爬升: 90, 航程: 82 },
-    fm: { thrustMil: 7.6, thrustAB: 12.8, vmax: 590, stall: 62, maxG: 9, roll: 4.2, pitch: 0.62, yaw: 0.35, fuel: 1500, burnMil: 1.0, burnAB: 4.2, altPerf: 0.85 },
+    fm: { thrustMil: 7.6, thrustAB: 12.8, vmax: 590, stall: 62, maxG: 9, roll: 4.2, pitch: 0.62, yaw: 0.35, fuel: 1500, burnMil: 1.0, burnAB: 4.2, altPerf: 0.85, missiles: 6 },
     eye: [0, 1.05, -3.55]
   },
   m2000: {
@@ -19,7 +19,7 @@ export const JETS = {
     desc: '駐防新竹第二聯隊。無尾三角翼帶來獨特手感：高空性能出色、極速最高，但大角度轉彎時能量流失較快，需要精準管理速度。',
     serial: '2041', home: 'hsinchu',
     stats: { 速度: 95, 機動: 80, 爬升: 94, 航程: 78 },
-    fm: { thrustMil: 7.0, thrustAB: 12.4, vmax: 640, stall: 58, maxG: 9, roll: 3.8, pitch: 0.58, yaw: 0.3, fuel: 1400, burnMil: 1.05, burnAB: 4.4, altPerf: 1.0, deltaBleed: 1.6 },
+    fm: { thrustMil: 7.0, thrustAB: 12.4, vmax: 640, stall: 58, maxG: 9, roll: 3.8, pitch: 0.58, yaw: 0.3, fuel: 1400, burnMil: 1.05, burnAB: 4.4, altPerf: 1.0, deltaBleed: 1.6, missiles: 4 },
     eye: [0, 1.0, -3.0]
   },
   idf: {
@@ -27,7 +27,7 @@ export const JETS = {
     desc: '台灣自行研發的雙發動機戰機，駐防清泉崗第三聯隊與台南第一聯隊。低空操控穩定、起降性能好，駕駛艙與外型獨樹一格。',
     serial: '1427', home: 'cck',
     stats: { 速度: 82, 機動: 88, 爬升: 84, 航程: 74 },
-    fm: { thrustMil: 7.2, thrustAB: 11.6, vmax: 560, stall: 60, maxG: 8.5, roll: 4.0, pitch: 0.6, yaw: 0.38, fuel: 1300, burnMil: 1.0, burnAB: 4.0, altPerf: 0.8 },
+    fm: { thrustMil: 7.2, thrustAB: 11.6, vmax: 560, stall: 60, maxG: 8.5, roll: 4.0, pitch: 0.6, yaw: 0.38, fuel: 1300, burnMil: 1.0, burnAB: 4.0, altPerf: 0.8, missiles: 4 },
     eye: [0, 1.0, -3.3]
   }
 };
@@ -91,7 +91,9 @@ export const MISSION_TYPES = {
   night: { name: '夜間任務', minRank: 2, icon: '☾', desc: '夜間飛行巡邏與夜間降落挑戰。' },
   rescue: { name: '緊急救援', minRank: 2, icon: '✚', desc: '搜尋失聯飛機的信號煙，盤旋定位協助救援。' },
   formation: { name: '編隊訓練', minRank: 3, icon: '⟁', desc: '跟隨領隊機，保持在僚機位置。' },
-  drill: { name: '空戰演習', minRank: 3, icon: '✦', desc: '與模擬敵機進行訓練對抗，以鎖定判定計分。' },
+  drill: { name: '空戰演習', minRank: 3, icon: '✦', desc: '與假想敵進行訓練對抗，用機槍或飛彈（訓練彈）判定擊落。' },
+  intercept: { name: '攔截驅離', minRank: 2, icon: '⚠', desc: '不明機接近防空識別區。前往攔截、伴飛監控將其驅離；若對方轉為敵對則允許開火。' },
+  cap: { name: '空中戰鬥巡邏', minRank: 4, icon: '✈', desc: '敵機進入空域，與隊友協同以機槍或飛彈擊落全部敵機。' },
   escort: { name: '護航任務', minRank: 4, icon: '⛨', desc: '陪同運輸機飛完全程，保持在 3 公里內。' },
 };
 
@@ -102,3 +104,18 @@ export const INTL = [
   { name: '南十字星聯合基地', region: '大洋洲', lon: 133.9, lat: -23.7, open: 7 },
   { name: '安地斯高原訓練場', region: '南美洲', lon: -68.1, lat: -16.5, open: 8 },
 ];
+
+// 每一階的任務組合（越高階敵情越多）
+export const STAGE_POOLS = [
+  ['pattern', 'patrol', 'weather', 'pattern'],
+  ['patrol', 'sea', 'weather', 'pattern', 'patrol'],
+  ['sea', 'night', 'rescue', 'intercept', 'patrol'],
+  ['formation', 'drill', 'intercept', 'rescue', 'night', 'sea'],
+  ['intercept', 'cap', 'escort', 'drill', 'sea', 'patrol'],
+  ['cap', 'escort', 'intercept', 'night', 'formation', 'drill'],
+  ['cap', 'escort', 'intercept', 'drill', 'rescue', 'cap'],
+  ['cap', 'intercept', 'escort', 'formation', 'night', 'cap'],
+  ['drill', 'cap', 'intercept', 'escort', 'formation', 'cap'],
+  ['cap', 'intercept', 'escort', 'drill', 'night', 'cap'],
+];
+export const hostileChance = r => r < 3 ? 0 : r < 4 ? .2 : r < 6 ? .35 : .5;

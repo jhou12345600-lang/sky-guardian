@@ -34,7 +34,7 @@ function shared() {
 }
 const LIVERY = {
   f16: ['#7f8890', '#727c85', '#8a939a'], m2000: ['#8d99a6', '#7d8b9b', '#96a2ae'], idf: ['#8a9095', '#7a8187', '#6f7880'],
-  aggr: ['#b9a27c', '#7a6a4c', '#5c6b4a'], trans: ['#7f878c', '#757d82', '#8a9296']
+  aggr: ['#b9a27c', '#7a6a4c', '#5c6b4a'], enemy: ['#4d5258', '#3c4147', '#5b6168'], trans: ['#7f878c', '#757d82', '#8a9296']
 };
 const GEOM = {
   f16: { fus: [[0, -7.6], [.18, -7.2], [.38, -6.4], [.55, -5.3], [.68, -4.2], [.78, -3], [.85, -1.5], [.85, 1.5], [.78, 3.5], [.66, 5.6], [.55, 6.9], [.5, 7.3]], fsx: .95,
@@ -53,7 +53,7 @@ const GEOM = {
 export const GEAR_H = 1.95;
 
 export function buildJet(type, opt = {}) {
-  const S = shared(); const G = GEOM[type === 'aggr' ? 'f16' : type]; const L = LIVERY[type] || LIVERY.f16;
+  const S = shared(); const G = GEOM[type === 'aggr' ? 'f16' : type === 'enemy' ? 'idf' : type]; const L = LIVERY[type] || LIVERY.f16;
   const root = new THREE.Group(); const body = new THREE.Group(); root.add(body);
   const paint = new THREE.MeshStandardMaterial({ map: camoTex(...L, type.length * 7 + (opt.seed || 1)), roughness: .55, metalness: .35 });
   const add = (geo, mat = paint, cast = true) => { const m = new THREE.Mesh(geo, mat); m.castShadow = cast; m.receiveShadow = true; body.add(m); return m; };
@@ -85,10 +85,10 @@ export function buildJet(type, opt = {}) {
   }
   // 徽章與機號
   const wingY = G.wy + .17; const spanR = type === 'm2000' ? 2.9 : 3.1;
-  for (const s of [-1, 1]) { const r = add(new THREE.PlaneGeometry(1.1, 1.1), S.roundel, false); r.rotation.x = -Math.PI / 2; r.position.set(s * spanR, wingY, type === 'm2000' ? 3.6 : 2.4); }
+  if (!opt.noRoundel) for (const s of [-1, 1]) { const r = add(new THREE.PlaneGeometry(1.1, 1.1), S.roundel, false); r.rotation.x = -Math.PI / 2; r.position.set(s * spanR, wingY, type === 'm2000' ? 3.6 : 2.4); }
   const numMat = new THREE.MeshStandardMaterial({ map: textTex(opt.serial || ''), transparent: true, polygonOffset: true, polygonOffsetFactor: -2 });
   const fz = (G.vfin[1][0] + G.vfin[2][0]) / 2 + .1, fy = G.vfin[1][1] * .62;
-  for (const s of [-1, 1]) { const t = add(new THREE.PlaneGeometry(1.4, .7), numMat, false); t.position.set(s * .11, fy, fz); t.rotation.y = s * Math.PI / 2; const r = add(new THREE.PlaneGeometry(.8, .8), S.roundel, false); r.position.set(s * (G.fsx * .62), .1, -1.5); r.rotation.y = s * Math.PI / 2; }
+  for (const s of [-1, 1]) { const t = add(new THREE.PlaneGeometry(1.4, .7), numMat, false); t.position.set(s * .11, fy, fz); t.rotation.y = s * Math.PI / 2; if (!opt.noRoundel) { const r = add(new THREE.PlaneGeometry(.8, .8), S.roundel, false); r.position.set(s * (G.fsx * .62), .1, -1.5); r.rotation.y = s * Math.PI / 2; } }
   // 導航燈
   const nav = []; const wt = G.tips || 4.5, wz = G.wing[1][1] + .3;
   for (const [x, m] of [[-wt, S.navR], [wt, S.navG]]) { const l = new THREE.Mesh(new THREE.SphereGeometry(.09, 8, 6), m); l.position.set(x, G.wy + .05, wz); body.add(l); nav.push(l); }

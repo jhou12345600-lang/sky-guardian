@@ -1,12 +1,12 @@
 // 鍵盤、滑鼠、手把與飛行搖桿輸入
 export const AXIS_FUNCS = [['roll', '橫滾（左右壓桿）'], ['pitch', '俯仰（前推後拉）'], ['yaw', '方向舵'], ['throttle', '油門'], ['lookX', '視角左右'], ['lookY', '視角上下']];
-export const BTN_FUNCS = [['gear', '起落架'], ['camera', '切換視角'], ['brake', '煞車（按住）'], ['airbrake', '減速板（按住）'], ['thrUp', '油門加'], ['thrDown', '油門減'], ['yawL', '左舵'], ['yawR', '右舵'], ['cmdPrev', '隊友指令上一個'], ['cmdNext', '隊友指令下一個'], ['cmdSend', '送出隊友指令'], ['pause', '暫停選單'], ['look0', '視角回正'], ['lookTarget', '看向目標（按住）'], ['lookBack', '回頭看（按住）'], ['chase', '自動追擊敵機（按住）'], ['autoNav', '自動飛往航點'], ['autoLand', '自動返航降落']];
+export const BTN_FUNCS = [['gear', '起落架'], ['camera', '切換視角'], ['brake', '煞車（按住）'], ['airbrake', '減速板（按住）'], ['thrUp', '油門加'], ['thrDown', '油門減'], ['yawL', '左舵'], ['yawR', '右舵'], ['cmdPrev', '隊友指令上一個'], ['cmdNext', '隊友指令下一個'], ['cmdSend', '送出隊友指令'], ['pause', '暫停選單'], ['look0', '視角回正'], ['lookTarget', '看向目標（按住）'], ['lookBack', '回頭看（按住）'], ['fire', '開火（按住）'], ['weapon', '切換機槍／飛彈'], ['chase', '自動追擊敵機（按住）'], ['autoNav', '自動飛往航點'], ['autoLand', '自動返航降落']];
 export function defaultPadMap(gp) {
   if (!gp || gp.mapping === 'standard') return { kind: 'gamepad', axes: { roll: { i: 0, inv: false }, pitch: { i: 1, inv: false }, yaw: { i: -1, inv: false }, throttle: { i: -1, inv: false }, lookX: { i: 2, inv: false }, lookY: { i: 3, inv: false } },
-    buttons: { gear: 10, camera: 3, brake: 1, airbrake: -1, thrUp: 7, thrDown: 6, yawL: -1, yawR: -1, cmdPrev: 4, cmdNext: 5, cmdSend: 12, pause: 9, look0: -1, lookTarget: 11, lookBack: -1, chase: 0, autoNav: 2, autoLand: 13 } };
+    buttons: { gear: 10, camera: 3, brake: 1, airbrake: -1, thrUp: 7, thrDown: 6, yawL: -1, yawR: -1, cmdPrev: 14, cmdNext: 15, cmdSend: 12, pause: 9, look0: -1, lookTarget: 11, lookBack: -1, fire: 5, weapon: 4, chase: 0, autoNav: 2, autoLand: 13 } };
   const n = gp.axes.length;
   return { kind: 'stick', axes: { roll: { i: 0, inv: false }, pitch: { i: 1, inv: false }, yaw: { i: n > 5 ? 5 : n > 3 ? 3 : -1, inv: false }, throttle: { i: n > 2 ? 2 : -1, inv: true }, lookX: { i: -1, inv: false }, lookY: { i: -1, inv: false } },
-    buttons: { gear: 1, camera: 2, brake: 3, airbrake: -1, thrUp: -1, thrDown: -1, yawL: -1, yawR: -1, cmdPrev: -1, cmdNext: -1, cmdSend: 6, pause: 9, look0: -1, lookTarget: -1, lookBack: -1, chase: 0, autoNav: 4, autoLand: 5 } };
+    buttons: { gear: 4, camera: 2, brake: -1, airbrake: -1, thrUp: -1, thrDown: -1, yawL: -1, yawR: -1, cmdPrev: -1, cmdNext: -1, cmdSend: 6, pause: 9, look0: -1, lookTarget: -1, lookBack: -1, fire: 0, weapon: 3, chase: 1, autoNav: 5, autoLand: 7 } };
 }
 export class Input {
   constructor(el, settings) {
@@ -29,11 +29,12 @@ export class Input {
     const tp = simple ? up - dn : dn - up, tr = ((k.has('KeyD') || k.has('ArrowRight')) ? 1 : 0) - ((k.has('KeyA') || k.has('ArrowLeft')) ? 1 : 0);
     const ramp = (v, t) => v + Math.max(-dt * 3.5, Math.min(dt * 3.5, t - v)); this.kp = ramp(this.kp, tp * inv); this.kr = ramp(this.kr, tr * (simple ? 1 : .6));
     out.pitch = this.kp; out.roll = this.kr; out.yaw = simple ? 0 : (k.has('KeyE') ? 1 : 0) - (k.has('KeyQ') ? 1 : 0);
-    if (simple) { out.boost = k.has('ShiftLeft') || k.has('ShiftRight') || k.has('KeyR'); out.slow = k.has('Space') || k.has('KeyF'); }
+    if (simple) { out.boost = k.has('ShiftLeft') || k.has('ShiftRight'); out.slow = k.has('KeyF'); }
     else { if (k.has('KeyR') || k.has('ShiftLeft') || k.has('Equal')) this.throttle = Math.min(1, this.throttle + dt * .45);
-      if (k.has('KeyF') || k.has('Minus')) this.throttle = Math.max(0, this.throttle - dt * .45); out.airbrake = k.has('Space'); }
+      if (k.has('KeyF') || k.has('Minus')) this.throttle = Math.max(0, this.throttle - dt * .45); out.airbrake = k.has('KeyZ'); }
+    out.fire = k.has('Space');
     out.brake = k.has('KeyB'); out.chase = k.has('KeyV') || (simple && k.has('KeyE')); out.lookTarget = k.has('Tab') || (simple && k.has('KeyQ')); out.lookBack = k.has('KeyX');
-    for (const c of this.events) { const map = { KeyG: 'gear', KeyC: 'camera', KeyP: 'pause', Escape: 'pause', Digit1: 'cmd0', Digit2: 'cmd1', Digit3: 'cmd2', Digit4: 'cmd3', Digit5: 'cmd4', Digit6: 'cmd5', KeyT: 'ab', KeyH: 'help', F1: 'view0', F2: 'view1', F3: 'view2', F4: 'view3', KeyM: 'radar', KeyN: 'autoNav', KeyL: 'autoLand' }; if (map[c]) out.press.push(map[c]); }
+    for (const c of this.events) { const map = { KeyG: 'gear', KeyC: 'camera', KeyP: 'pause', Escape: 'pause', Digit1: 'cmd0', Digit2: 'cmd1', Digit3: 'cmd2', Digit4: 'cmd3', Digit5: 'cmd4', Digit6: 'cmd5', KeyT: 'ab', KeyH: 'help', F1: 'view0', F2: 'view1', F3: 'view2', F4: 'view3', KeyM: 'radar', KeyN: 'autoNav', KeyL: 'autoLand', KeyY: 'weapon', KeyR: simple ? 'weapon' : null }; if (map[c]) out.press.push(map[c]); }
     this.events.length = 0;
     const gp = this.pad(); this.padName = gp ? gp.id : null;
     if (gp) {
@@ -47,14 +48,14 @@ export class Input {
       const B = (f) => { const i = m.buttons[f]; return i >= 0 && gp.buttons[i] ? gp.buttons[i].value > .4 : false; };
       if (simple) { if (B('thrUp')) out.boost = true; if (B('thrDown')) out.slow = true; }
       else { if (B('thrUp')) { this.throttle = Math.min(1, this.throttle + dt * .5); this.absMode = false; } if (B('thrDown')) { this.throttle = Math.max(0, this.throttle - dt * .5); this.absMode = false; } }
-      if (B('chase')) out.chase = true; if (B('lookTarget')) out.lookTarget = true; if (B('lookBack')) out.lookBack = true;
+      if (B('chase')) out.chase = true; if (B('fire')) out.fire = true; if (B('lookTarget')) out.lookTarget = true; if (B('lookBack')) out.lookBack = true;
       if (B('yawL')) out.yaw = -1; if (B('yawR')) out.yaw = 1; if (B('brake')) out.brake = true; if (B('airbrake')) out.airbrake = true;
-      for (const f of ['gear', 'camera', 'cmdPrev', 'cmdNext', 'cmdSend', 'pause', 'look0', 'autoNav', 'autoLand']) { const i = m.buttons[f]; const now = i >= 0 && gp.buttons[i] && gp.buttons[i].pressed; if (now && !this.prevBtn[i]) out.press.push(f); }
+      for (const f of ['gear', 'camera', 'cmdPrev', 'cmdNext', 'cmdSend', 'pause', 'look0', 'autoNav', 'autoLand', 'weapon']) { const i = m.buttons[f]; const now = i >= 0 && gp.buttons[i] && gp.buttons[i].pressed; if (now && !this.prevBtn[i]) out.press.push(f); }
       this.prevBtn = gp.buttons.map(b => b.pressed);
     }
     if (out.press.includes('look0')) { this.lookX = 0; this.lookY = 0; }
     if (!this.drag && !this.padLook && performance.now() - this.lastLook > 1500) { const k2 = Math.max(0, 1 - dt * 3); this.lookX *= k2; this.lookY *= k2; }
-    out.wheel = this.wheel; this.wheel = 0;
+    out.wheel = this.wheel; this.wheel = 0; out.weaponSwitch = out.press.includes('weapon');
     out.throttle = this.throttle; out.lookX = this.lookX; out.lookY = this.lookY; return out;
   }
   rumble(strong, weak, ms) { const gp = this.pad(); try { gp && gp.vibrationActuator && gp.vibrationActuator.playEffect('dual-rumble', { duration: ms, strongMagnitude: strong, weakMagnitude: weak }); } catch (e) { } }
