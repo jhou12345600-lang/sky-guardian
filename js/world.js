@@ -113,7 +113,7 @@ export class World {
     const main = toXZ(TAIWAN); const islets = ISLETS.filter(p => p[0][0] > 119.2 && p[0][0] < 122.3).map(toXZ);
     const polys = [main, ...islets]; this.coast = polys;
     const spine = toXZ([[121.75, 24.85], [121.42, 24.6], [121.23, 24.38], [121.15, 24.0], [121.02, 23.65], [120.96, 23.47], [120.9, 23.0], [120.85, 22.5], [120.82, 22.05]]);
-    const coastal = toXZ([[121.58, 23.92], [121.46, 23.5], [121.32, 23.12], [121.18, 22.8]]);
+    const coastal = toXZ([[121.58, 23.92], [121.46, 23.5], [121.32, 23.12], [121.25, 22.97]]); // 海岸山脈止於台東縱谷北側（志航基地進場淨空）
     const peaks = [[120.957, 23.47, 700, 9], [121.23, 24.38, 450, 9], [121.0, 23.8, 300, 14]].map(([lo, la, h, r]) => { const p = ll2xz(lo, la); return [p.x, p.z, h, r]; });
     const km = 1 / (MAP_SCALE * 1000);
     const H = this.H = new Float32Array(NX * NZ), C = this.coastD = new Float32Array(NX * NZ);

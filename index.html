@@ -63,14 +63,16 @@ input[type=range]{width:100%}
 .jetInfo{position:absolute;left:clamp(18px,3vw,40px);top:110px;width:min(400px,86vw);padding:18px}
 .stat{display:grid;grid-template-columns:52px minmax(0,1fr) 34px;align-items:center;gap:10px;margin:7px 0;font-size:14px}
 .stat .pbar{margin:0;height:7px}.stat .pbar i{background:linear-gradient(90deg,var(--blue),var(--sky))}
-.jets{position:absolute;left:50%;transform:translateX(-50%);bottom:84px;display:flex;gap:14px;width:min(900px,94vw)}
-.jets button{flex:1;padding:14px 16px;text-align:left;border-radius:10px;background:var(--glass);border:1px solid var(--line);min-height:96px}
+.jetsWrap{position:absolute;left:50%;transform:translateX(-50%);bottom:84px;width:min(1100px,94vw);display:flex;flex-direction:column;align-items:center;gap:10px;pointer-events:auto}
+.jets{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;width:100%}
+.jetTabs{display:flex;gap:8px}.jetTabs button{padding:7px 16px;border-radius:999px;background:var(--glass);border:1px solid var(--line);font-size:15px}.jetTabs button.sel{border-color:var(--sky);box-shadow:0 0 0 1px var(--sky)}
+.jets button{flex:0 0 205px;padding:10px 14px;text-align:left;border-radius:10px;background:var(--glass);border:1px solid var(--line);min-height:74px}
 .jets button.sel{border-color:var(--sky);box-shadow:0 0 0 1px var(--sky),0 0 26px rgba(93,214,255,.35);background:var(--glass2)}
-.jets b{display:block;font-size:19px}.jets small{color:var(--mute)}
+.jets b{display:block;font-size:17px}.jets small{color:var(--mute)}
 .selActions{position:absolute;left:50%;transform:translateX(-50%);bottom:22px;display:flex;gap:12px}
 /* 地圖 */
 #map{pointer-events:none}#map .left,#map .side{pointer-events:auto}
-#select .page{pointer-events:none}#select .jetInfo,#select .jets,#select .selActions{pointer-events:auto}
+#select .page{pointer-events:none}#select .jetInfo,#select .jetsWrap,#select .selActions{pointer-events:auto}
 #map .side{position:absolute;right:clamp(12px,2vw,28px);top:clamp(12px,2vw,24px);bottom:clamp(12px,2vw,24px);width:min(390px,92vw);padding:16px;display:flex;flex-direction:column;gap:10px;overflow:auto}
 #map .left{position:absolute;left:clamp(12px,2vw,28px);top:clamp(12px,2vw,24px);width:min(300px,60vw);padding:14px 16px}
 .mlist button{display:block;width:100%;text-align:left;padding:12px 14px;border-radius:8px;background:rgba(255,255,255,.04);border:1px solid var(--line);margin-bottom:8px}
@@ -157,7 +159,7 @@ table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:6px 8px;b
 </nav>
 <div class="pilotCard glass" id="pilotCard"></div>
 <aside class="news glass"><h3>基地公告</h3><ul>
-<li>新功能：敵情任務！攔截驅離不明機、空中戰鬥巡邏；機槍與飛彈都能自動瞄準，R 切換武器、空白鍵開火。</li><li>第一階段開放：三種戰機、六座空軍基地、起降與巡邏任務、NPC 編隊。</li>
+<li>新機種：F-16 Block 70、F-5E、T-5 勇鷹，以及 AH-64E、AH-1W、OH-58D、UH-60M、CH-47SD、TH-67A、S-70C、MD-500、EC-225 直升機全部可駕駛。</li><li>新任務：無人機入侵、緊急升空、偵照、海上吊掛救援、山區後送、敵直升機滲透；每一階段都可能遇到敵機。</li><li>按 L 自動返航：精準對正跑道、3° 下滑道落地並滑行停妥（直升機降落停機坪）。七座基地含新加入的台東志航基地。</li>
 <li>升階非常緩慢：每一階需完成 8～15 次任務並通過考核飛行。</li>
 <li>國際交流訓練將於後續階段開放，可在世界地圖預覽盟國訓練場。</li></ul></aside>
 <div class="foot"><span><span class="key">↑↓</span>選擇</span><span><span class="key">Enter</span><span class="key">A</span>確定</span><span><span class="key">Esc</span><span class="key">B</span>返回</span></div>
@@ -173,9 +175,10 @@ table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:6px 8px;b
 </div><div class="card glass"><h3>職涯十階</h3><div class="ladder" id="pLadder"></div></div></div></div></div>
 
 <div id="select" class="screen"><div class="page" style="overflow:hidden">
-<div class="topbar"><div><h2>戰機選擇</h2><div class="muted">三種台灣主力戰機開局即可選擇，拖曳畫面可旋轉觀看。</div></div></div>
+<div class="topbar"><div><h2>戰機選擇</h2><div class="muted">台灣空軍戰機、教練機與陸海空軍直升機全部開放駕駛，拖曳畫面可旋轉觀看。</div></div></div>
 <div class="jetInfo glass" id="jetInfo"></div>
-<div class="jets" id="jetCards"></div>
+<div class="jetsWrap"><div class="jetTabs" id="jetTabs"></div>
+<div class="jets" id="jetCards"></div></div>
 <div class="selActions"><button class="btn" id="jetOk">確認選擇</button><button class="btn ghost" data-back>返回</button></div>
 </div></div>
 

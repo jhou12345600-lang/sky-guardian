@@ -4,11 +4,11 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { World } from './world.js';
-import { buildJet, GEAR_H } from './aircraft.js';
+import { buildJet, buildAircraft, spinRotors, GEAR_H } from './aircraft.js';
 import { Flight, esc } from './flight.js';
 import { Input, AXIS_FUNCS, BTN_FUNCS, defaultPadMap } from './input.js';
 import { Sound } from './audio.js';
-import { JETS, BASES, RANKS, NPCS, MISSION_TYPES, INTL, STAGE_POOLS } from './data.js';
+import { JETS, BASES, RANKS, NPCS, MISSION_TYPES, INTL, STAGE_POOLS, HELI_POOLS, ENEMY_TYPES, CATS, isHeli, armed } from './data.js';
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const D2R = Math.PI / 180, KEY = 'skyguardian_tw_v1';
@@ -56,17 +56,18 @@ let bannerT; function banner(t, sub = '', ms = 2500) { const b = $('#banner'); b
 // ---------- 主選單與展示 ----------
 const show3 = {};
 function setupShowroom() {
-  for (const k in show3) scene.remove(show3[k]);
-  const b = BASES[JETS[save.jet].home]; world.setEnvironment('day', 'clear');
-  ['f16', 'm2000', 'idf'].forEach((id, i) => { const m = show3[id] = buildJet(id, { serial: JETS[id].serial }); const lx = 300, lz = -60 + i * 60;
-    m.position.set(b.x + b.rx * lx - b.fx * lz, b.elev + GEAR_H, b.z + b.rz * lx - b.fz * lz); m.rotation.y = -b.hdg * D2R + Math.PI / 2 + .5; scene.add(m); });
-  show3.base = b;
+  for (const k in show3) if (show3[k] && show3[k].isObject3D) scene.remove(show3[k]); for (const k in show3) delete show3[k];
+  if (!JETS[save.jet]) save.jet = 'f16';
+  const id = save.jet, b = BASES[JETS[id].home]; world.setEnvironment('day', 'clear');
+  const m = show3[id] = buildAircraft(id, { serial: JETS[id].serial }); const lx = 300, lz = 0;
+  m.position.set(b.x + b.rx * lx - b.fx * lz, b.elev + GEAR_H, b.z + b.rz * lx - b.fz * lz); m.rotation.y = -b.hdg * D2R + Math.PI / 2 + .5; scene.add(m);
+  show3.base = b; const bs = new THREE.Box3().setFromObject(m).getBoundingSphere(new THREE.Sphere()); show3.rad = bs.radius;
 }
 let orbit = 0, selRot = 0;
 function updateShowroom(dt) {
-  const m = show3[save.jet]; if (!m) return; orbit += dt * .07; const t = m.position;
-  if (state === 'select') { if (!input.drag) selRot += dt * .15; const a = selRot - input.lookX; camera.position.set(t.x + Math.cos(a) * 19, t.y + 3.2 - input.lookY * 4, t.z + Math.sin(a) * 19); camera.up.set(0, 1, 0); camera.lookAt(t.x, t.y + .4, t.z); camera.fov = 45; }
-  else { const a = orbit; camera.position.set(t.x + Math.cos(a) * 26, t.y + 4 + Math.sin(a * .7) * 1.5, t.z + Math.sin(a) * 26); camera.up.set(0, 1, 0); camera.lookAt(t.x - Math.cos(a) * 2, t.y + 1.5, t.z - Math.sin(a) * 2); camera.fov = 50; }
+  if (!show3[save.jet] && JETS[save.jet]) setupShowroom(); const m = show3[save.jet]; if (!m) return; orbit += dt * .07; const t = m.position; if (m.userData.heli) { m.userData.rpm = state === 'select' ? .35 : 0; spinRotors(m, dt); } const big = Math.max(1, (show3.rad || 9) / 9.5);
+  if (state === 'select') { if (!input.drag) selRot += dt * .15; const a = selRot - input.lookX; camera.position.set(t.x + Math.cos(a) * 19 * big, t.y + 3.2 - input.lookY * 4, t.z + Math.sin(a) * 19 * big); camera.up.set(0, 1, 0); camera.lookAt(t.x, t.y + .4, t.z); camera.fov = 45; }
+  else { const a = orbit; camera.position.set(t.x + Math.cos(a) * 26 * big, t.y + 4 + Math.sin(a * .7) * 1.5, t.z + Math.sin(a) * 26 * big); camera.up.set(0, 1, 0); camera.lookAt(t.x - Math.cos(a) * 2, t.y + 1.5, t.z - Math.sin(a) * 2); camera.fov = 50; }
   camera.updateProjectionMatrix(); world.update(dt, camera, t);
 }
 function renderMenu() { $('#startLabel').textContent = save.pilot ? '生涯模式・任務中心' : '開始生涯'; renderPilotCard(); }
@@ -82,13 +83,18 @@ $('#pSave').onclick = () => { const n = $('#pName').value.trim() || '周昱廷',
 let selFromProfile = false;
 
 // ---------- 選機 ----------
+let selCat = null;
 function renderSelect() {
-  $('#jetCards').innerHTML = Object.values(JETS).map(j => `<button data-j="${j.id}" class="${j.id === save.jet ? 'sel' : ''}"><b>${j.name}</b><small>${j.tag}</small><div class="muted" style="font-size:12px">駐地：${BASES[j.home].name}</div></button>`).join('');
-  const j = JETS[save.jet]; $('#jetInfo').innerHTML = `<h2 style="font-size:26px">${j.name}</h2><div class="muted" style="margin-bottom:10px">${j.tag}・機號 <span class="num">${j.serial}</span></div><p style="margin:0 0 12px;font-size:15px">${j.desc}</p>
+  if (!JETS[save.jet]) save.jet = 'f16'; const j = JETS[save.jet]; if (!selCat) selCat = j.cat;
+  $('#jetTabs').innerHTML = Object.entries(CATS).map(([k, n]) => `<button data-c="${k}" class="${k === selCat ? 'sel' : ''}">${n}（${Object.values(JETS).filter(x => x.cat === k).length}）</button>`).join('');
+  $('#jetCards').innerHTML = Object.values(JETS).filter(x => x.cat === selCat).map(x => `<button data-j="${x.id}" class="${x.id === save.jet ? 'sel' : ''}"><b>${x.short}</b><small>${x.tag}</small><div class="muted" style="font-size:12px">駐地：${BASES[x.home].name}</div></button>`).join('');
+  const H = j.cat === 'heli', f = j.fm; const wpn = `${f.gun === false ? '無機槍' : H ? '機砲／艙門機槍' : '機砲'}・${f.missiles ? `飛彈 ${f.missiles} 枚` : '無飛彈'}`;
+  $('#jetInfo').innerHTML = `<h2 style="font-size:24px">${j.name}</h2><div class="muted" style="margin-bottom:10px">${CATS[j.cat]}・${j.tag}・機號 <span class="num">${j.serial}</span></div><p style="margin:0 0 12px;font-size:15px">${j.desc}</p>
   ${Object.entries(j.stats).map(([k, v]) => `<div class="stat"><span>${k}</span><div class="pbar"><i style="width:${v}%"></i></div><span class="num">${v}</span></div>`).join('')}
-  <dl class="kv" style="margin-top:12px;font-size:14px"><dt>最大 G</dt><dd class="num">${j.fm.maxG} G</dd><dt>失速速度</dt><dd class="num">${Math.round(j.fm.stall * 1.944)} kt</dd><dt>駐防基地</dt><dd>${BASES[j.home].name}（${BASES[j.home].wing}）</dd></dl>`;
+  <dl class="kv" style="margin-top:12px;font-size:14px">${H ? `<dt>最大速度</dt><dd class="num">${Math.round(f.vmax * 3.6)} km/h</dd><dt>爬升率</dt><dd class="num">${f.climb} m/s</dd>` : `<dt>最大 G</dt><dd class="num">${f.maxG} G</dd><dt>失速速度</dt><dd class="num">${Math.round(f.stall * 1.944)} kt</dd>`}<dt>武裝</dt><dd>${wpn}</dd><dt>駐防基地</dt><dd>${BASES[j.home].name}（${BASES[j.home].wing}）</dd></dl>`;
 }
-$('#jetCards').onclick = e => { const b = e.target.closest('button'); if (!b) return; save.jet = b.dataset.j; sound.click(); renderSelect(); };
+$('#jetTabs').onclick = e => { const b = e.target.closest('button'); if (!b) return; selCat = b.dataset.c; sound.click(); renderSelect(); };
+$('#jetCards').onclick = e => { const b = e.target.closest('button'); if (!b) return; save.jet = b.dataset.j; sound.click(); setupShowroom(); renderSelect(); };
 $('#jetOk').onclick = () => { persist(); setupShowroom(); if (selFromProfile || hist.at(-1) === 'menu' && save.pilot && !save.missions) { selFromProfile = false; show('map'); } else back(); };
 
 // ---------- 地球 ----------
@@ -141,14 +147,20 @@ function updateGlobe(dt) { if (!globe) return; gCam.position.set(0, 0, gZoom); g
 
 // ---------- 任務中心 ----------
 function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const TEMP_ENEMY = ['patrol', 'sea', 'night', 'weather', 'escort', 'recon', 'sar', 'medevac'];
 function genMissions() {
-  const R = rng(save.day * 7919 + save.missions * 31 + 7); const pick = a => a[(R() * a.length) | 0]; const home = JETS[save.jet].home;
-  let types = [...new Set(STAGE_POOLS[save.rank].slice().sort(() => R() - .5))].slice(0, 4);
+  const R = rng(save.day * 7919 + save.missions * 31 + 7); const pick = a => a[(R() * a.length) | 0]; const home = JETS[save.jet].home; const H = isHeli(save.jet), A = armed(save.jet);
+  const ok = t => { const T = MISSION_TYPES[t]; return T && !(T.heli && !H) && !(T.jet && H) && !(T.armed && !A); };
+  const pool = (H ? HELI_POOLS : STAGE_POOLS)[save.rank].filter(ok);
+  let types = [...new Set(pool.slice().sort(() => R() - .5))].slice(0, 5);
   if (save.rank === 0 && !types.includes('pattern')) types[0] = 'pattern';
-  const conf = { pattern: [['dawn', 'day', 'dusk'], ['clear', 'clear', 'cloudy'], 1], patrol: [save.rank >= 2 ? ['day', 'dusk', 'night', 'dawn'] : ['day', 'dawn', 'dusk'], ['clear', 'cloudy'], 2], sea: [['day', 'dusk', 'dawn'], ['clear', 'cloudy'], 1],
-    weather: [['day', 'dusk'], save.rank >= 2 ? ['cloudy', 'storm'] : ['cloudy'], 1], night: [['night'], ['clear', 'cloudy'], 1], rescue: [['day', 'dawn'], ['clear', 'cloudy'], 3], formation: [['day', 'dawn'], ['clear'], 2], drill: [['day', 'dusk'], ['clear', 'cloudy'], 2], escort: [['day', 'dusk'], ['clear', 'cloudy'], 2], intercept: [save.rank >= 4 ? ['day', 'dusk', 'night', 'dawn'] : ['day', 'dawn', 'dusk'], ['clear', 'cloudy'], 2], cap: [['day', 'dusk', 'dawn'], ['clear', 'cloudy'], 3] };
+  if (!types.some(t => ENEMY_TYPES.includes(t))) { const en = pool.filter(t => ENEMY_TYPES.includes(t)); if (en.length) types[types.length - 1] = pick(en); } // 每一階段都可能有敵機任務
+  const nt = save.rank >= 2 ? ['day', 'dusk', 'night', 'dawn'] : ['day', 'dawn', 'dusk'];
+  const conf = { pattern: [['dawn', 'day', 'dusk'], ['clear', 'clear', 'cloudy'], 1], patrol: [nt, ['clear', 'cloudy'], 2], sea: [['day', 'dusk', 'dawn'], ['clear', 'cloudy'], 1],
+    weather: [['day', 'dusk'], save.rank >= 2 ? ['cloudy', 'storm'] : ['cloudy'], 1], night: [['night'], ['clear', 'cloudy'], 1], rescue: [['day', 'dawn'], ['clear', 'cloudy'], 3], formation: [['day', 'dawn'], ['clear'], 2], drill: [['day', 'dusk'], ['clear', 'cloudy'], 2], escort: [['day', 'dusk'], ['clear', 'cloudy'], 2], intercept: [save.rank >= 4 ? ['day', 'dusk', 'night', 'dawn'] : ['day', 'dawn', 'dusk'], ['clear', 'cloudy'], 2], cap: [['day', 'dusk', 'dawn'], ['clear', 'cloudy'], 3],
+    uav: [nt, ['clear', 'cloudy'], 2], scramble: [nt, ['clear', 'cloudy'], 1], recon: [['day', 'dawn', 'dusk'], ['clear', 'cloudy'], 1], sar: [['day', 'dawn', 'dusk'], ['clear', 'cloudy'], 1], medevac: [['day', 'dusk', 'dawn'], ['clear', 'cloudy'], 1], hinf: [['day', 'dusk', 'dawn'], ['clear', 'cloudy'], 2] };
   const out = types.map((t, i) => { const [ts, ws, mw] = conf[t]; const base = R() < .6 ? home : pick(Object.keys(BASES)); const T = MISSION_TYPES[t];
-    return { id: `${save.day}-${i}`, type: t, base, time: pick(ts), weather: pick(ws), maxWing: mw, title: `${T.name}・${BASES[base].name}`, desc: T.desc + (['patrol', 'sea', 'night', 'weather', 'escort'].includes(t) && save.rank >= 3 ? '（本階段任務中可能出現不明機）' : ''), xp: 60 + save.rank * 15 + i * 10 }; });
+    return { id: `${save.day}-${i}`, type: t, base, time: pick(ts), weather: pick(ws), maxWing: mw, title: `${T.name}・${BASES[base].name}`, desc: T.desc + (TEMP_ENEMY.includes(t) ? '（任務中可能出現不明機或敵機）' : ''), xp: 60 + save.rank * 15 + i * 10 + (T.enemy ? 20 : 0) }; });
   if (checkReady()) { const nx = RANKS[save.rank + 1]; out.unshift({ id: 'chk' + save.day, type: 'check', checkType: save.rank >= 2 ? 'patrol' : 'pattern', check: true, base: home, time: 'day', weather: save.rank >= 4 ? 'cloudy' : 'clear', maxWing: save.rank >= 3 ? 2 : 1,
     title: `升階考核：${nx.name}`, desc: `通過本次考核飛行（總評 80 分以上且安全落地），即可晉升為「${nx.name}」。`, xp: 300 }); }
   return out;
@@ -165,9 +177,12 @@ $('#mAccept').onclick = () => { curMission = missions[selM]; openBrief(curMissio
 let wingSel = [];
 function openBrief(m) { show('brief'); const B = BASES[m.base]; $('#bTitle').textContent = m.title; $('#bSub').textContent = `${B.name}（${B.wing}）・${TIME[m.time]}・${WX[m.weather]}`; $('#bDesc').textContent = m.desc;
   const T = m.check ? m.checkType : m.type; const objs = { pattern: ['起飛', '離場邊、側風邊、順風邊、五邊航線', '降落'], patrol: ['起飛', '依序通過 3 個巡邏航點', '返場降落'], sea: ['起飛', '飛往巡邏海域', '低空識別 3 艘船隻', '返場降落'], weather: ['起飛', '在惡劣天候中通過 2 個航點', '返場降落'],
-    night: ['起飛', '夜間通過 2 個航點', '夜間降落'], rescue: ['起飛', '飛往最後已知位置', '找到信號煙並盤旋 20 秒', '返場降落'], formation: ['起飛', '到領隊右後方僚機位置', '保持隊形 75 秒', '返場降落'], drill: ['起飛', '進入海上訓練空域', '用機槍或飛彈（訓練彈）判定擊落假想敵', '返場降落'], escort: ['起飛', '與運輸機會合', '護送至目的地基地' + (save.rank >= 5 ? '（可能遭敵機攔截）' : ''), '返場降落'], intercept: ['起飛', '飛往攔截空域', '靠近不明機 2 公里內伴飛 15 秒驅離（不可對不明機開火）', '若對方轉為敵對：允許開火擊落', '返場降落'], cap: ['起飛', '進入空中戰鬥巡邏空域', '與隊友擊落全部敵機', '返場降落'] }[T];
-  $('#bObj').innerHTML = objs.map(o => `<li>${o}</li>`).join(''); $('#bKV').innerHTML = `<dt>機型</dt><dd>${JETS[save.jet].name}</dd><dt>出發基地</dt><dd>${B.name}</dd><dt>天候</dt><dd>${TIME[m.time]}・${WX[m.weather]}</dd><dt>武裝</dt><dd>機槍 ${save.settings.simple !== false ? 1020 : 510} 發・飛彈 ${Math.round((JETS[save.jet].fm.missiles || 4) * (save.settings.simple !== false ? 1.5 : 1))} 枚・熱焰彈 30</dd><dt>任務階段</dt><dd>第 ${save.rank + 1} 階・${RANKS[save.rank].name}</dd><dt>操作</dt><dd>${save.settings.simple !== false ? '簡易操作（自動油門・自動瞄準）' : '專業操作'}・${save.settings.easy ? '一般' : '擬真'}</dd>${m.check ? '<dt>合格標準</dt><dd>總評 80 分以上且安全落地</dd>' : ''}`;
-  const sorted = NPCS.slice().sort((a, b) => save.npcs[b.id].bond - save.npcs[a.id].bond); wingSel = sorted.slice(0, m.maxWing).map(n => n.id); if (T === 'formation' && !wingSel.length) wingSel = [NPCS[0].id]; drawWing(m); $('#bKeys').innerHTML = save.settings.simple !== false ? '簡易操作：W/S 爬升俯衝、A/D 轉彎、Shift 加速、F 減速、<b>空白鍵 開火、R 切換機槍／飛彈、按住 E 自動追擊瞄準敵機</b>、N 自動航點、L 自動返航降落、C 或 F1–F4 切換視角、滾輪縮放、按住 Q 看目標、X 回頭看、1–6 隊友指令、P 暫停。起飛與起落架全自動。' : '專業操作：W/S 俯仰、A/D 滾轉、Q/E 方向舵、R/F 油門（T 後燃器）、G 起落架、B 煞車、Z 減速板、空白鍵 開火、Y 切換武器、C 視角、按住 V 自動追擊、N 自動航點、L 自動返航降落、1–6 隊友指令、P 暫停。'; }
+    night: ['起飛', '夜間通過 2 個航點', '夜間降落'], rescue: ['起飛', '飛往最後已知位置', '找到信號煙並盤旋 20 秒', '返場降落'], formation: ['起飛', '到領隊右後方僚機位置', '保持隊形 75 秒', '返場降落'], drill: ['起飛', '進入海上訓練空域', '用機槍或飛彈（訓練彈）判定擊落假想敵', '返場降落'], escort: ['起飛', '與運輸機會合', '護送至目的地基地' + (save.rank >= 5 ? '（可能遭敵機攔截）' : ''), '返場降落'], intercept: ['起飛', '飛往攔截空域', '靠近不明機 2 公里內伴飛 15 秒驅離（不可對不明機開火）', '若對方轉為敵對：允許開火擊落', '返場降落'], cap: ['起飛', '進入空中戰鬥巡邏空域', '與隊友擊落全部敵機', '返場降落'],
+    uav: ['起飛', '飛往無人機出沒海域', '靠近無人機伴飛 15 秒驅離（不可先開火）', '若對方轉為敵對：允許擊落', '返場降落'], scramble: ['緊急起飛', '高速飛往攔截點', '伴飛驅離不明機；轉為敵對則允許開火', '返場降落'],
+    recon: ['起飛', '低空（離地 900 公尺以下）飛越 2 個偵照目標', '返場降落'], sar: ['起飛', '飛往救生筏位置', '低空懸停在救生筏正上方 10 秒完成吊掛', '把人員送回基地降落'],
+    medevac: ['起飛', '飛往臨時降落場', '在降落場標記內降落，等待傷患登機', '起飛把傷患送回基地降落'], hinf: ['起飛', '前往海岸防區', '以機砲或飛彈擊落全部敵方直升機', '返場降落'] }[T] || ['起飛', '完成任務目標', '返場降落'];
+  $('#bObj').innerHTML = objs.map(o => `<li>${o}</li>`).join(''); $('#bKV').innerHTML = `<dt>機型</dt><dd>${JETS[save.jet].name}</dd><dt>出發基地</dt><dd>${B.name}</dd><dt>天候</dt><dd>${TIME[m.time]}・${WX[m.weather]}</dd><dt>武裝</dt><dd>${JETS[save.jet].fm.gun === false ? '無機槍' : `機槍 ${save.settings.simple !== false ? 1020 : 510} 發`}・${JETS[save.jet].fm.missiles ? `飛彈 ${Math.round(JETS[save.jet].fm.missiles * (save.settings.simple !== false ? 1.5 : 1))} 枚` : '無飛彈'}・熱焰彈 30</dd><dt>任務階段</dt><dd>第 ${save.rank + 1} 階・${RANKS[save.rank].name}</dd><dt>操作</dt><dd>${save.settings.simple !== false ? '簡易操作（自動油門・自動瞄準）' : '專業操作'}・${save.settings.easy ? '一般' : '擬真'}</dd>${m.check ? '<dt>合格標準</dt><dd>總評 80 分以上且安全落地</dd>' : ''}`;
+  const sorted = NPCS.slice().sort((a, b) => save.npcs[b.id].bond - save.npcs[a.id].bond); wingSel = sorted.slice(0, m.maxWing).map(n => n.id); if (T === 'formation' && !wingSel.length) wingSel = [NPCS[0].id]; drawWing(m); $('#bKeys').innerHTML = isHeli(save.jet) ? '直升機操作：W/S 上升／下降、A/D 左右轉向、Shift 加速前進、F 減速（可懸停、倒飛）、空白鍵 開火、R 切換武器、按住 E 自動追擊、N 自動航點、<b>L 自動返航並降落在停機坪</b>、C 或 F1–F4 視角、1–6 隊友指令、P 暫停。按 W 即可垂直起飛。' : save.settings.simple !== false ? '簡易操作：W/S 爬升俯衝、A/D 轉彎、Shift 加速、F 減速、<b>空白鍵 開火、R 切換機槍／飛彈、按住 E 自動追擊瞄準敵機</b>、N 自動航點、L 自動返航降落、C 或 F1–F4 切換視角、滾輪縮放、按住 Q 看目標、X 回頭看、1–6 隊友指令、P 暫停。起飛與起落架全自動。' : '專業操作：W/S 俯仰、A/D 滾轉、Q/E 方向舵、R/F 油門（T 後燃器）、G 起落架、B 煞車、Z 減速板、空白鍵 開火、Y 切換武器、C 視角、按住 V 自動追擊、N 自動航點、L 自動返航降落、1–6 隊友指令、P 暫停。'; }
 function drawWing(m) { $('#bWingHint').textContent = `（最多 ${m.maxWing} 名，已選 ${wingSel.length}）${(m.check ? m.checkType : m.type) === 'formation' ? '・第一位擔任領隊' : ''}`;
   $('#bWing').innerHTML = NPCS.map(n => { const s = save.npcs[n.id]; return `<button data-n="${n.id}" class="${wingSel.includes(n.id) ? 'sel' : ''}"><div class="nm"><i style="background:${n.color}"></i>${n.call}・${n.name}</div><div class="muted" style="font-size:13px">${n.role}</div>
   <div class="stat"><span>技術</span><div class="pbar"><i style="width:${s.skill * 100}%"></i></div><span class="num">${Math.round(s.skill * 100)}</span></div><div class="stat"><span>默契</span><div class="pbar"><i style="width:${s.bond}%;background:var(--gold)"></i></div><span class="num">${Math.round(s.bond)}</span></div><div class="muted" style="font-size:12px">同飛 ${s.sorties} 次</div></button>`; }).join(''); }
