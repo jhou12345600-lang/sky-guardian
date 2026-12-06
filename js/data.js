@@ -160,14 +160,18 @@ export const MISSION_TYPES = {
   rescue: { name: '緊急救援', minRank: 2, icon: '✚', desc: '搜尋失聯飛機的信號煙，盤旋定位協助救援。' },
   sar: { name: '海上吊掛救援', minRank: 0, icon: '⛑', heli: true, desc: '找到海上救生筏，低空懸停在正上方完成吊掛，再把人員送回基地。' },
   medevac: { name: '山區後送', minRank: 1, icon: '✙', heli: true, desc: '飛到臨時降落場降落接運傷患，再起飛送回基地。' },
+  dogfight: { name: '空戰遭遇', minRank: 0, icon: '⚔', enemy: true, combat: true, armed: true, desc: '敵機闖入空域並主動攻擊！與隊友迎戰擊落全部敵機，小心後續增援。' },
+  defend: { name: '防空攔截', minRank: 0, icon: '⛊', enemy: true, combat: true, armed: true, jet: true, desc: '敵攻擊機低空高速撲向我方目標！必須在它們抵達前全部擊落，時間就是一切。' },
+  evade: { name: '緊急脫離', minRank: 0, icon: '⚑', enemy: true, combat: true, heli: true, unarmed: true, desc: '執行任務途中遭敵方武裝直升機追殺！本機無武裝，低空蛇行閃避、放熱焰彈，撐到戰機支援抵達。' },
   formation: { name: '編隊訓練', minRank: 3, icon: '⟁', desc: '跟隨領隊機，保持在僚機位置。' },
-  drill: { name: '空戰演習', minRank: 3, icon: '✦', enemy: true, desc: '與假想敵進行訓練對抗，用機槍或飛彈（訓練彈）判定擊落。' },
+  drill: { name: '空戰演習', minRank: 3, icon: '✦', enemy: true, combat: true, desc: '與假想敵進行訓練對抗，用機槍或飛彈（訓練彈）判定擊落。' },
   intercept: { name: '攔截驅離', minRank: 2, icon: '⚠', enemy: true, desc: '不明機接近防空識別區。前往攔截、伴飛監控將其驅離；若對方轉為敵對則允許開火。' },
-  hinf: { name: '敵直升機滲透', minRank: 2, icon: '✈', enemy: true, heli: true, armed: true, desc: '敵方直升機低空滲透海岸，以機砲或飛彈擊落全部目標。' },
-  cap: { name: '空中戰鬥巡邏', minRank: 4, icon: '✈', enemy: true, desc: '敵機進入空域，與隊友協同以機槍或飛彈擊落全部敵機。' },
+  hinf: { name: '敵直升機滲透', minRank: 0, icon: '✈', enemy: true, combat: true, heli: true, armed: true, desc: '敵方直升機低空滲透海岸，以機砲或飛彈擊落全部目標。' },
+  cap: { name: '空中戰鬥巡邏', minRank: 4, icon: '✈', enemy: true, combat: true, desc: '敵機進入空域，與隊友協同以機槍或飛彈擊落全部敵機。' },
   escort: { name: '護航任務', minRank: 4, icon: '⛨', desc: '陪同運輸機飛完全程，保持在 3 公里內。' },
 };
 export const ENEMY_TYPES = Object.keys(MISSION_TYPES).filter(k => MISSION_TYPES[k].enemy);
+export const COMBAT_TYPES = Object.keys(MISSION_TYPES).filter(k => MISSION_TYPES[k].combat);
 export const INTL = [
   { name: '沙漠鷹聯合訓練場', region: '北美洲', lon: -112.4, lat: 33.5, open: 6 },
   { name: '阿爾卑斯航空訓練中心', region: '歐洲', lon: 8.5, lat: 46.8, open: 6 },
@@ -178,28 +182,30 @@ export const INTL = [
 
 // 每一階的任務組合（每一階都可能遇到敵機；越高階敵情越多）
 export const STAGE_POOLS = [
-  ['pattern', 'patrol', 'weather', 'uav', 'pattern'],
-  ['patrol', 'sea', 'weather', 'pattern', 'uav', 'scramble', 'recon'],
-  ['sea', 'night', 'rescue', 'intercept', 'patrol', 'uav', 'recon', 'scramble'],
-  ['formation', 'drill', 'intercept', 'rescue', 'night', 'sea', 'recon', 'scramble'],
-  ['intercept', 'cap', 'escort', 'drill', 'sea', 'patrol', 'scramble', 'uav'],
-  ['cap', 'escort', 'intercept', 'night', 'formation', 'drill', 'recon', 'scramble'],
-  ['cap', 'escort', 'intercept', 'drill', 'rescue', 'scramble', 'recon'],
-  ['cap', 'intercept', 'escort', 'formation', 'night', 'scramble', 'uav'],
-  ['drill', 'cap', 'intercept', 'escort', 'formation', 'scramble', 'recon'],
-  ['cap', 'intercept', 'escort', 'drill', 'night', 'scramble', 'uav'],
+  ['pattern', 'patrol', 'weather', 'uav', 'dogfight', 'defend'],
+  ['patrol', 'sea', 'weather', 'pattern', 'uav', 'scramble', 'recon', 'dogfight', 'defend'],
+  ['sea', 'night', 'rescue', 'intercept', 'patrol', 'uav', 'recon', 'scramble', 'dogfight', 'defend'],
+  ['formation', 'drill', 'intercept', 'rescue', 'night', 'sea', 'recon', 'scramble', 'dogfight', 'defend'],
+  ['intercept', 'cap', 'escort', 'drill', 'sea', 'patrol', 'scramble', 'uav', 'dogfight', 'defend'],
+  ['cap', 'escort', 'intercept', 'night', 'formation', 'drill', 'recon', 'scramble', 'dogfight', 'defend'],
+  ['cap', 'escort', 'intercept', 'drill', 'rescue', 'scramble', 'recon', 'dogfight', 'defend'],
+  ['cap', 'intercept', 'escort', 'formation', 'night', 'scramble', 'uav', 'dogfight', 'defend'],
+  ['drill', 'cap', 'intercept', 'escort', 'formation', 'scramble', 'recon', 'dogfight', 'defend'],
+  ['cap', 'intercept', 'escort', 'drill', 'night', 'scramble', 'uav', 'dogfight', 'defend'],
 ];
 // 直升機的任務組合
 export const HELI_POOLS = [
-  ['pattern', 'patrol', 'sar', 'uav', 'pattern'],
-  ['patrol', 'sea', 'sar', 'medevac', 'uav', 'weather', 'recon'],
-  ['sea', 'sar', 'medevac', 'night', 'uav', 'hinf', 'recon'],
-  ['sar', 'medevac', 'night', 'uav', 'hinf', 'formation', 'recon', 'sea'],
-  ['hinf', 'uav', 'sar', 'medevac', 'night', 'recon', 'patrol'],
-  ['hinf', 'uav', 'sar', 'medevac', 'formation', 'night', 'recon'],
-  ['hinf', 'uav', 'medevac', 'sar', 'recon', 'weather'],
-  ['hinf', 'uav', 'formation', 'sar', 'medevac', 'night'],
-  ['hinf', 'uav', 'recon', 'medevac', 'sar', 'formation'],
-  ['hinf', 'uav', 'sar', 'medevac', 'night', 'recon'],
+  ['pattern', 'patrol', 'sar', 'uav', 'hinf', 'dogfight', 'evade'],
+  ['patrol', 'sea', 'sar', 'medevac', 'uav', 'weather', 'recon', 'hinf', 'dogfight', 'evade'],
+  ['sea', 'sar', 'medevac', 'night', 'uav', 'hinf', 'recon', 'dogfight', 'evade'],
+  ['sar', 'medevac', 'night', 'uav', 'hinf', 'formation', 'recon', 'sea', 'dogfight', 'evade'],
+  ['hinf', 'uav', 'sar', 'medevac', 'night', 'recon', 'patrol', 'dogfight', 'evade'],
+  ['hinf', 'uav', 'sar', 'medevac', 'formation', 'night', 'recon', 'dogfight', 'evade'],
+  ['hinf', 'uav', 'medevac', 'sar', 'recon', 'weather', 'dogfight', 'evade'],
+  ['hinf', 'uav', 'formation', 'sar', 'medevac', 'night', 'dogfight', 'evade'],
+  ['hinf', 'uav', 'recon', 'medevac', 'sar', 'formation', 'dogfight', 'evade'],
+  ['hinf', 'uav', 'sar', 'medevac', 'night', 'recon', 'dogfight', 'evade'],
 ];
+// 敵機難度隨階級提升：數量、技術、飛彈、增援波數
+export const threatLevel = r => ({ n: 1 + (r >= 3 ? 1 : 0) + (r >= 6 ? 1 : 0), waves: r < 1 ? 1 + (Math.random() < .35 ? 1 : 0) : r < 4 ? 2 : 3, skill: .3 + r * .065, msl: r < 1 ? 0 : r < 3 ? 1 : 2 });
 export const hostileChance = r => r < 1 ? .12 : r < 2 ? .16 : r < 3 ? .22 : r < 4 ? .28 : r < 6 ? .36 : .5;

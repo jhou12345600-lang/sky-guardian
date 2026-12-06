@@ -8,7 +8,7 @@ import { buildJet, buildAircraft, spinRotors, GEAR_H } from './aircraft.js';
 import { Flight, esc } from './flight.js';
 import { Input, AXIS_FUNCS, BTN_FUNCS, defaultPadMap } from './input.js';
 import { Sound } from './audio.js';
-import { JETS, BASES, RANKS, NPCS, MISSION_TYPES, INTL, STAGE_POOLS, HELI_POOLS, ENEMY_TYPES, CATS, isHeli, armed } from './data.js';
+import { JETS, BASES, RANKS, NPCS, MISSION_TYPES, INTL, STAGE_POOLS, HELI_POOLS, ENEMY_TYPES, COMBAT_TYPES, CATS, isHeli, armed } from './data.js';
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const D2R = Math.PI / 180, KEY = 'skyguardian_tw_v1';
@@ -147,20 +147,21 @@ function updateGlobe(dt) { if (!globe) return; gCam.position.set(0, 0, gZoom); g
 
 // ---------- 任務中心 ----------
 function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
-const TEMP_ENEMY = ['patrol', 'sea', 'night', 'weather', 'escort', 'recon', 'sar', 'medevac'];
+const TEMP_ENEMY = ['patrol', 'sea', 'night', 'weather', 'escort', 'recon', 'sar', 'medevac', 'rescue', 'pattern'];
 function genMissions() {
   const R = rng(save.day * 7919 + save.missions * 31 + 7); const pick = a => a[(R() * a.length) | 0]; const home = JETS[save.jet].home; const H = isHeli(save.jet), A = armed(save.jet);
-  const ok = t => { const T = MISSION_TYPES[t]; return T && !(T.heli && !H) && !(T.jet && H) && !(T.armed && !A); };
+  const ok = t => { const T = MISSION_TYPES[t]; return T && !(T.heli && !H) && !(T.jet && H) && !(T.armed && !A) && !(T.unarmed && A); };
   const pool = (H ? HELI_POOLS : STAGE_POOLS)[save.rank].filter(ok);
   let types = [...new Set(pool.slice().sort(() => R() - .5))].slice(0, 5);
   if (save.rank === 0 && !types.includes('pattern')) types[0] = 'pattern';
   if (!types.some(t => ENEMY_TYPES.includes(t))) { const en = pool.filter(t => ENEMY_TYPES.includes(t)); if (en.length) types[types.length - 1] = pick(en); } // 每一階段都可能有敵機任務
+  if (!types.some(t => COMBAT_TYPES.includes(t))) { const cb = pool.filter(t => COMBAT_TYPES.includes(t)); if (cb.length) types[types.length - (types.length > 2 ? 2 : 1)] = pick(cb); } // 每一階段每天都有真正的空戰任務
   const nt = save.rank >= 2 ? ['day', 'dusk', 'night', 'dawn'] : ['day', 'dawn', 'dusk'];
   const conf = { pattern: [['dawn', 'day', 'dusk'], ['clear', 'clear', 'cloudy'], 1], patrol: [nt, ['clear', 'cloudy'], 2], sea: [['day', 'dusk', 'dawn'], ['clear', 'cloudy'], 1],
     weather: [['day', 'dusk'], save.rank >= 2 ? ['cloudy', 'storm'] : ['cloudy'], 1], night: [['night'], ['clear', 'cloudy'], 1], rescue: [['day', 'dawn'], ['clear', 'cloudy'], 3], formation: [['day', 'dawn'], ['clear'], 2], drill: [['day', 'dusk'], ['clear', 'cloudy'], 2], escort: [['day', 'dusk'], ['clear', 'cloudy'], 2], intercept: [save.rank >= 4 ? ['day', 'dusk', 'night', 'dawn'] : ['day', 'dawn', 'dusk'], ['clear', 'cloudy'], 2], cap: [['day', 'dusk', 'dawn'], ['clear', 'cloudy'], 3],
-    uav: [nt, ['clear', 'cloudy'], 2], scramble: [nt, ['clear', 'cloudy'], 1], recon: [['day', 'dawn', 'dusk'], ['clear', 'cloudy'], 1], sar: [['day', 'dawn', 'dusk'], ['clear', 'cloudy'], 1], medevac: [['day', 'dusk', 'dawn'], ['clear', 'cloudy'], 1], hinf: [['day', 'dusk', 'dawn'], ['clear', 'cloudy'], 2] };
+    uav: [nt, ['clear', 'cloudy'], 2], scramble: [nt, ['clear', 'cloudy'], 1], recon: [['day', 'dawn', 'dusk'], ['clear', 'cloudy'], 1], sar: [['day', 'dawn', 'dusk'], ['clear', 'cloudy'], 1], medevac: [['day', 'dusk', 'dawn'], ['clear', 'cloudy'], 1], hinf: [['day', 'dusk', 'dawn'], ['clear', 'cloudy'], 2], dogfight: [nt, ['clear', 'cloudy'], 2], defend: [nt, ['clear', 'cloudy'], 2], evade: [['day', 'dusk', 'dawn'], ['clear', 'cloudy'], 1] };
   const out = types.map((t, i) => { const [ts, ws, mw] = conf[t]; const base = R() < .6 ? home : pick(Object.keys(BASES)); const T = MISSION_TYPES[t];
-    return { id: `${save.day}-${i}`, type: t, base, time: pick(ts), weather: pick(ws), maxWing: mw, title: `${T.name}・${BASES[base].name}`, desc: T.desc + (TEMP_ENEMY.includes(t) ? '（任務中可能出現不明機或敵機）' : ''), xp: 60 + save.rank * 15 + i * 10 + (T.enemy ? 20 : 0) }; });
+    return { id: `${save.day}-${i}`, type: t, base, time: pick(ts), weather: pick(ws), maxWing: mw, title: `${T.name}・${BASES[base].name}`, desc: T.desc + (TEMP_ENEMY.includes(t) ? (A ? '（任務中可能遭遇敵機伏擊或不明機）' : '（任務中可能出現不明機或無人機）') : ''), xp: 60 + save.rank * 15 + i * 10 + (T.enemy ? 20 : 0) + (T.combat ? 25 : 0) }; });
   if (checkReady()) { const nx = RANKS[save.rank + 1]; out.unshift({ id: 'chk' + save.day, type: 'check', checkType: save.rank >= 2 ? 'patrol' : 'pattern', check: true, base: home, time: 'day', weather: save.rank >= 4 ? 'cloudy' : 'clear', maxWing: save.rank >= 3 ? 2 : 1,
     title: `升階考核：${nx.name}`, desc: `通過本次考核飛行（總評 80 分以上且安全落地），即可晉升為「${nx.name}」。`, xp: 300 }); }
   return out;
@@ -180,7 +181,7 @@ function openBrief(m) { show('brief'); const B = BASES[m.base]; $('#bTitle').tex
     night: ['起飛', '夜間通過 2 個航點', '夜間降落'], rescue: ['起飛', '飛往最後已知位置', '找到信號煙並盤旋 20 秒', '返場降落'], formation: ['起飛', '到領隊右後方僚機位置', '保持隊形 75 秒', '返場降落'], drill: ['起飛', '進入海上訓練空域', '用機槍或飛彈（訓練彈）判定擊落假想敵', '返場降落'], escort: ['起飛', '與運輸機會合', '護送至目的地基地' + (save.rank >= 5 ? '（可能遭敵機攔截）' : ''), '返場降落'], intercept: ['起飛', '飛往攔截空域', '靠近不明機 2 公里內伴飛 15 秒驅離（不可對不明機開火）', '若對方轉為敵對：允許開火擊落', '返場降落'], cap: ['起飛', '進入空中戰鬥巡邏空域', '與隊友擊落全部敵機', '返場降落'],
     uav: ['起飛', '飛往無人機出沒海域', '靠近無人機伴飛 15 秒驅離（不可先開火）', '若對方轉為敵對：允許擊落', '返場降落'], scramble: ['緊急起飛', '高速飛往攔截點', '伴飛驅離不明機；轉為敵對則允許開火', '返場降落'],
     recon: ['起飛', '低空（離地 900 公尺以下）飛越 2 個偵照目標', '返場降落'], sar: ['起飛', '飛往救生筏位置', '低空懸停在救生筏正上方 10 秒完成吊掛', '把人員送回基地降落'],
-    medevac: ['起飛', '飛往臨時降落場', '在降落場標記內降落，等待傷患登機', '起飛把傷患送回基地降落'], hinf: ['起飛', '前往海岸防區', '以機砲或飛彈擊落全部敵方直升機', '返場降落'] }[T] || ['起飛', '完成任務目標', '返場降落'];
+    medevac: ['起飛', '飛往臨時降落場', '在降落場標記內降落，等待傷患登機', '起飛把傷患送回基地降落'], hinf: ['起飛', '前往海岸防區', '以機砲或飛彈擊落全部敵方直升機（可能有增援）', '返場降落'], dogfight: ['起飛', '前往交戰空域', '迎戰並擊落全部敵機', '注意後續增援波次', '返場降落'], evade: ['起飛', '前往任務區域', '遭敵直升機追擊：低空閃避、放熱焰彈，撐到支援抵達', '安全返回基地降落'], defend: ['緊急起飛', '全速攔截低空突襲的敵攻擊機', '在敵機抵達目標前全部擊落（突破即任務失敗）', '返場降落'] }[T] || ['起飛', '完成任務目標', '返場降落'];
   $('#bObj').innerHTML = objs.map(o => `<li>${o}</li>`).join(''); $('#bKV').innerHTML = `<dt>機型</dt><dd>${JETS[save.jet].name}</dd><dt>出發基地</dt><dd>${B.name}</dd><dt>天候</dt><dd>${TIME[m.time]}・${WX[m.weather]}</dd><dt>武裝</dt><dd>${JETS[save.jet].fm.gun === false ? '無機槍' : `機槍 ${save.settings.simple !== false ? 1020 : 510} 發`}・${JETS[save.jet].fm.missiles ? `飛彈 ${Math.round(JETS[save.jet].fm.missiles * (save.settings.simple !== false ? 1.5 : 1))} 枚` : '無飛彈'}・熱焰彈 30</dd><dt>任務階段</dt><dd>第 ${save.rank + 1} 階・${RANKS[save.rank].name}</dd><dt>操作</dt><dd>${save.settings.simple !== false ? '簡易操作（自動油門・自動瞄準）' : '專業操作'}・${save.settings.easy ? '一般' : '擬真'}</dd>${m.check ? '<dt>合格標準</dt><dd>總評 80 分以上且安全落地</dd>' : ''}`;
   const sorted = NPCS.slice().sort((a, b) => save.npcs[b.id].bond - save.npcs[a.id].bond); wingSel = sorted.slice(0, m.maxWing).map(n => n.id); if (T === 'formation' && !wingSel.length) wingSel = [NPCS[0].id]; drawWing(m); $('#bKeys').innerHTML = isHeli(save.jet) ? '直升機操作：W/S 上升／下降、A/D 左右轉向、Shift 加速前進、F 減速（可懸停、倒飛）、空白鍵 開火、R 切換武器、按住 E 自動追擊、N 自動航點、<b>L 自動返航並降落在停機坪</b>、C 或 F1–F4 視角、1–6 隊友指令、P 暫停。按 W 即可垂直起飛。' : save.settings.simple !== false ? '簡易操作：W/S 爬升俯衝、A/D 轉彎、Shift 加速、F 減速、<b>空白鍵 開火、R 切換機槍／飛彈、按住 E 自動追擊瞄準敵機</b>、N 自動航點、L 自動返航降落、C 或 F1–F4 切換視角、滾輪縮放、按住 Q 看目標、X 回頭看、1–6 隊友指令、P 暫停。起飛與起落架全自動。' : '專業操作：W/S 俯仰、A/D 滾轉、Q/E 方向舵、R/F 油門（T 後燃器）、G 起落架、B 煞車、Z 減速板、空白鍵 開火、Y 切換武器、C 視角、按住 V 自動追擊、N 自動航點、L 自動返航降落、1–6 隊友指令、P 暫停。'; }
 function drawWing(m) { $('#bWingHint').textContent = `（最多 ${m.maxWing} 名，已選 ${wingSel.length}）${(m.check ? m.checkType : m.type) === 'formation' ? '・第一位擔任領隊' : ''}`;
@@ -312,6 +313,6 @@ async function boot() {
   setQuality();
   try { await world.build((p, s) => { $('#loadBar').style.width = (p * 85) + '%'; $('#loadTxt').textContent = s; }); $('#loadTxt').textContent = '繪製世界地圖…'; await buildGlobe(); $('#loadBar').style.width = '100%'; setupShowroom(); }
   catch (e) { $('#loadTxt').textContent = '載入失敗：' + e.message; console.error(e); return; }
-  state = 'menu'; show('menu', false); requestAnimationFrame(loop); window.__app = app; window.__ctl = { show, startFlight, missions: () => missions, setMission: (m) => curMission = m, wing: (w) => wingSel = w, get flight() { return flight; }, clear() { if (flight) { flight.dispose(); flight = null; paused = false; setupShowroom(); } } };
+  state = 'menu'; show('menu', false); requestAnimationFrame(loop); window.__app = app; window.__ctl = { show, startFlight, missions: () => missions, gen: () => genMissions(), setMission: (m) => curMission = m, wing: (w) => wingSel = w, get flight() { return flight; }, clear() { if (flight) { flight.dispose(); flight = null; paused = false; setupShowroom(); } } };
 }
 boot();
