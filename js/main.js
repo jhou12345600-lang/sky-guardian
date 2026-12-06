@@ -8,7 +8,7 @@ import { buildJet, buildAircraft, spinRotors, GEAR_H } from './aircraft.js';
 import { Flight, esc } from './flight.js';
 import { Input, AXIS_FUNCS, BTN_FUNCS, defaultPadMap } from './input.js';
 import { Sound } from './audio.js';
-import { JETS, BASES, RANKS, NPCS, MISSION_TYPES, INTL, STAGE_POOLS, HELI_POOLS, ENEMY_TYPES, COMBAT_TYPES, CATS, isHeli, armed } from './data.js';
+import { JETS, BASES, RANKS, NPCS, MISSION_TYPES, INTL, STAGE_POOLS, HELI_POOLS, ENEMY_TYPES, COMBAT_TYPES, CATS, isHeli, armed, MEDALS, npcRank } from './data.js';
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const D2R = Math.PI / 180, KEY = 'skyguardian_tw_v1';
@@ -203,13 +203,24 @@ function debrief(r) {
   S.missions++; if (r.ok) S.success++; S.kills = (S.kills || 0) + (m.type === 'drill' ? 0 : r.kills); S.hours += r.hours; S.safetySum += r.safety; S.formSum += r.form;
   if (m.check) { if (r.ok && r.total >= 80) { S.rank = Math.min(9, S.rank + 1); S.rankMissions = 0; promoted = true; } else checkFail = true; } else if (r.ok) S.rankMissions++;
   for (const w of r.wing) { const sv = S.npcs[w.id], d = NPCS.find(n => n.id === w.id); sv.sorties++; sv.bond = Math.max(0, Math.min(100, sv.bond + (r.ok ? 3 + (r.form > 80 ? 2 : 0) : -2) - (r.crashed ? 5 : 0))); sv.skill = Math.min(.98, sv.skill + d.growth * (r.ok ? 1 : .4)); sv.form = Math.min(.98, sv.form + d.growth * .6); }
-  S.history.unshift({ d: S.day, t: m.title, ok: r.ok, total: r.total, h: +r.hours.toFixed(1) }); S.history = S.history.slice(0, 30); S.day++; persist();
+  const T = r.team || {}, st = S.stats = S.stats || {}; st.byType = st.byType || {}; st.jets = st.jets || []; S.medals = S.medals || {};
+  if (r.ok) { st.byType[m.type] = (st.byType[m.type] || 0) + 1; if (!st.jets.includes(S.jet)) st.jets.push(S.jet); if (T.heli) st.heli = (st.heli || 0) + 1; if (['sar', 'rescue', 'medevac'].includes(m.type)) st.rescue = (st.rescue || 0) + 1; if (m.time === 'night') st.night = (st.night || 0) + 1; if (m.weather === 'storm') st.storm = (st.storm || 0) + 1; if (T.emergency) st.emergency = (st.emergency || 0) + 1; }
+  st.streak = r.ok && !r.crashed && r.safety >= 90 ? (st.streak || 0) + 1 : 0; st.bestStreak = Math.max(st.bestStreak || 0, st.streak); if (T.perfect) st.perfect = (st.perfect || 0) + 1; st.maxKills = Math.max(st.maxKills || 0, m.type === 'drill' ? 0 : r.kills);
+  st.wingSaved = (st.wingSaved || 0) + (T.wingSaved || 0); st.alliesSaved = (st.alliesSaved || 0) + (T.alliesSaved || 0); st.events = (st.events || 0) + (T.events || []).length; st.withdrawn = (st.withdrawn || 0) + (T.withdrawn || 0);
+  for (const w of r.wing) { const sv = S.npcs[w.id]; if (sv) sv.kills = (sv.kills || 0) + (w.kills || 0); }
+  const newMedals = MEDALS.filter(x => !S.medals[x.id] && x.test(S)); for (const x of newMedals) S.medals[x.id] = S.day;
+  S.history.unshift({ d: S.day, t: m.title, ok: r.ok, total: r.total, h: +r.hours.toFixed(1), k: r.kills || 0, ev: (T.events || []).length }); S.history = S.history.slice(0, 30); S.day++; persist();
+  if (save.settings.voice !== false) sound.speak(promoted ? `恭喜晉升${RANKS[S.rank].name}！` : r.ok ? `任務完成。${r.reason}。` : `任務失敗。${r.reason}。`, 'tower');
   show('debrief'); $('#dTitle').textContent = promoted ? `晉升！${RANKS[S.rank].name}` : r.ok ? '任務完成' : '任務失敗'; $('#dTitle').style.color = promoted ? 'var(--gold)' : r.ok ? 'var(--hud)' : 'var(--red)';
   $('#dSub').textContent = `${m.title}・${r.reason}`; $('#dTotal').textContent = r.total;
-  const sc = [['任務完成度', r.obj], ['飛行安全', r.safety], ['編隊合作', r.form], ['降落評分', r.land]];
+  const sc = [['任務完成度', r.obj], ['飛行安全', r.safety], [r.team && r.team.events && (r.kills || (r.team.wingKills || 0)) ? '團隊合作' : '編隊合作', r.form], ['降落評分', r.land]];
   $('#dScores').innerHTML = sc.map(([k, v]) => `<div><small>${k}</small><div class="v num" style="color:${v >= 80 ? 'var(--hud)' : v >= 60 ? '#ffd27a' : '#ff9b8f'}">${v}</div></div>`).join('');
   const notes = []; notes.push(`飛行時間 ${Math.floor(r.timeS / 60)} 分 ${Math.round(r.timeS % 60)} 秒（計入飛行時數 ${r.hours.toFixed(1)} 小時）・最大 G ${r.maxG.toFixed(1)}`);
   if (r.vs !== null) notes.push(`著陸下降率 ${r.vs.toFixed(1)} m/s`); if (r.kills) notes.push(`${m.type === 'drill' ? '判定擊落' : '擊落'} ${r.kills} 架${r.msl ? `・發射飛彈 ${r.msl} 枚` : ''}`); if (r.roe) notes.push('<b style="color:#ffb4a8">違反交戰規則：不可對未表明敵意的不明機開火。</b>'); if (r.wingShot) notes.push(`隊友被擊落 ${r.wingShot} 架（已彈射逃生）`);
+  const EVN = { weather: '天候突變', failure: '飛行設備異常', retask: '任務臨時變更', lostWing: '隊友失去聯絡', encounter: '空中相遇', allyHelp: '友軍需要協助', nightEnc: '夜間遭遇' };
+  if (T.events && T.events.length) notes.push(`突發事件：${T.events.map(e => EVN[e] || e).join('、')}`);
+  const tm = []; if (T.wingKills) tm.push(`隊友擊落 ${T.wingKills}`); if (T.allyKills) tm.push(`友軍支援機擊落 ${T.allyKills}`); if (T.withdrawn) tm.push(`逼退敵機 ${T.withdrawn}`); if (T.alliesSaved) tm.push(`救下友軍 ${T.alliesSaved}`); if (T.alliesLost) tm.push(`友軍損失 ${T.alliesLost}`); if (T.wingSaved) tm.push('找回失聯隊友'); if (tm.length) notes.push(`團隊戰果：${tm.join('・')}`);
+  for (const x of newMedals) notes.push(`<b style="color:var(--gold)">獲頒勳章 ${x.icon} ${x.name}</b>：${x.desc}`);
   for (const p of r.pen) notes.push(`扣分：${p.why}${p.c > 1 ? ` ×${p.c}` : ''}`);
   for (const w of r.wing) { const d = NPCS.find(n => n.id === w.id); notes.push(`<span style="color:${d.color}">${d.call}</span>：默契 ${Math.round(save.npcs[w.id].bond)}${w.kills ? `・命中 ${w.kills}` : ''}${r.ok ? `・「${d.lines.good}」` : ''}`); }
   if (checkFail) notes.push('<b style="color:#ffb4a8">考核未通過：總評需 80 分以上並安全落地，可在任務中心再次挑戰。</b>');
@@ -223,11 +234,16 @@ function careerReqHTML() { const r = reqs(); if (!r) return `<p>你已是<b styl
 $('#dNext').onclick = () => show('map'); $('#dRetry').onclick = () => { if (curMission) openBrief(curMission); };
 function renderCareer() { const p = save.pilot; $('#cSub').textContent = p ? `${p.name}「${p.call}」・總任務 ${save.missions}・成功 ${save.success}・擊落 ${save.kills || 0} 架・飛行時數 ${save.hours.toFixed(1)} 小時` : '尚未建立飛行員';
   $('#cReq').innerHTML = careerReqHTML(); $('#cLadder').innerHTML = ladderHTML();
-  $('#cNpc').innerHTML = NPCS.map(n => { const s = save.npcs[n.id]; return `<div class="stat" style="grid-template-columns:120px minmax(0,1fr) 40px"><span><i style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${n.color};margin-right:6px"></i>${n.call}・${n.name}</span><div class="pbar"><i style="width:${s.bond}%;background:var(--gold)"></i></div><span class="num">${Math.round(s.bond)}</span></div>`; }).join('');
+  $('#cNpc').innerHTML = NPCS.map(n => { const s = save.npcs[n.id]; return `<div class="stat" style="grid-template-columns:120px minmax(0,1fr) 40px"><span><i style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${n.color};margin-right:6px"></i>${n.call}・${n.name}</span><div class="pbar"><i style="width:${s.bond}%;background:var(--gold)"></i></div><span class="num">${Math.round(s.bond)}</span></div><div class="muted" style="font-size:12px;margin:-4px 0 8px 18px">${npcRank(s.sorties)}・${n.role}・出勤 ${s.sorties || 0}・擊落 ${s.kills || 0}・技術 ${Math.round(s.skill * 100)}</div>`; }).join('');
+  const st = save.stats || {}, md = save.medals || {}; const honors = []; if ((save.kills || 0) >= 5) honors.push('♠ 王牌飛行員'); if (md.teach) honors.push('📘 資深教官'); if (md.legend) honors.push('👑 王牌傳奇');
+  $('#cMedals').innerHTML = (honors.length ? `<div class="honor">${honors.join('　')}</div>` : '') + MEDALS.map(x => `<div class="medal ${md[x.id] ? 'got' : ''}" title="${x.desc}"><span>${x.icon}</span><b>${x.name}</b><small>${md[x.id] ? `第 ${md[x.id]} 天獲頒` : x.desc}</small></div>`).join('');
+  const safeAvg = save.missions ? Math.round(save.safetySum / save.missions) : 0, formAvg = save.missions ? Math.round(save.formSum / save.missions) : 0;
+  $('#cRecord').innerHTML = [['服役天數', save.day - 1], ['總出勤', save.missions], ['成功任務', save.success], ['成功率', save.missions ? Math.round(save.success / save.missions * 100) + '%' : '—'], ['累積飛行時數', save.hours.toFixed(1) + ' 小時'], ['平均飛安評分', safeAvg], ['平均編隊合作', formAvg], ['擊落', save.kills || 0], ['單場最多擊落', st.maxKills || 0], ['逼退敵機', st.withdrawn || 0], ['完美降落', st.perfect || 0], ['連續安全任務', `${st.streak || 0}（最佳 ${st.bestStreak || 0}）`], ['救援任務', st.rescue || 0], ['突發事件', st.events || 0], ['駕駛過的機型', (st.jets || []).length], ['勳章', `${Object.keys(md).length} / ${MEDALS.length}`]].map(([k, v]) => `<div><small>${k}</small><b class="num">${v}</b></div>`).join('');
   $('#cHist').innerHTML = '<tr><th>天</th><th>任務</th><th>結果</th><th class="r">總評</th><th class="r">時數</th></tr>' + (save.history.map(h => `<tr><td class="num">${h.d}</td><td>${esc(h.t)}</td><td style="color:${h.ok ? 'var(--hud)' : '#ff9b8f'}">${h.ok ? '成功' : '失敗'}</td><td class="r num">${h.total}</td><td class="r num">${h.h}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">尚無紀錄，到任務中心接下第一個任務吧。</td></tr>'); }
 
 // ---------- 設定 ----------
-function renderSettings() { const s = save.settings; $('#sMode').value = s.simple !== false ? 'simple' : 'pro'; $('#sQ').value = s.quality; $('#sDiff').value = s.easy ? 'easy' : 'sim'; $('#sInv').value = s.invert ? '1' : '0'; $('#sVol').value = s.vol; $('#sView').value = ['cockpit', 'chase', 'far', 'cine'].includes(s.view) ? s.view : 'chase'; $('#sFov').value = s.fov || 70; $('#sFovV').textContent = (s.fov || 70) + '°'; $('#sShake').value = s.shake !== false ? '1' : '0'; $('#sVolV').textContent = Math.round(s.vol * 100) + '%'; }
+function renderSettings() { const s = save.settings; $('#sMode').value = s.simple !== false ? 'simple' : 'pro'; $('#sQ').value = s.quality; $('#sDiff').value = s.easy ? 'easy' : 'sim'; $('#sInv').value = s.invert ? '1' : '0'; $('#sVol').value = s.vol; $('#sView').value = ['cockpit', 'chase', 'far', 'cine'].includes(s.view) ? s.view : 'chase'; $('#sFov').value = s.fov || 70; $('#sFovV').textContent = (s.fov || 70) + '°'; $('#sShake').value = s.shake !== false ? '1' : '0'; $('#sVoice').value = s.voice !== false ? '1' : '0'; $('#sVolV').textContent = Math.round(s.vol * 100) + '%'; }
+$('#sVoice').onchange = e => { save.settings.voice = e.target.value === '1'; persist(); if (!save.settings.voice) sound.hush(); else sound.speak('無線電語音已開啟', 'tower'); };
 $('#sQ').onchange = e => { save.settings.quality = e.target.value; persist(); setQuality(); };
 $('#sDiff').onchange = e => { save.settings.easy = e.target.value === 'easy'; persist(); if (flight) flight.fm.easy = save.settings.easy; };
 $('#sView').onchange = e => { save.settings.view = e.target.value; persist(); };

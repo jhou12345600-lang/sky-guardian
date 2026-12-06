@@ -209,3 +209,32 @@ export const HELI_POOLS = [
 // 敵機難度隨階級提升：數量、技術、飛彈、增援波數
 export const threatLevel = r => ({ n: 1 + (r >= 3 ? 1 : 0) + (r >= 6 ? 1 : 0), waves: r < 1 ? 1 + (Math.random() < .35 ? 1 : 0) : r < 4 ? 2 : 3, skill: .3 + r * .065, msl: r < 1 ? 0 : r < 3 ? 1 : 2 });
 export const hostileChance = r => r < 1 ? .12 : r < 2 ? .16 : r < 3 ? .22 : r < 4 ? .28 : r < 6 ? .36 : .5;
+
+// ---------- 勳章與成就（遊戲內虛構獎章）----------
+const st = S => S.stats || {};
+export const MEDALS = [
+  { id: 'first', icon: '🎖', name: '首航章', desc: '完成第一次任務', test: S => S.success >= 1 },
+  { id: 'wings', icon: '🪽', name: '飛行胸章', desc: '成功完成 5 次任務', test: S => S.success >= 5 },
+  { id: 'kill1', icon: '✪', name: '首次擊落', desc: '擊落第一架敵機', test: S => (S.kills || 0) >= 1 },
+  { id: 'ace', icon: '♠', name: '王牌飛行員', desc: '累計擊落 5 架', test: S => (S.kills || 0) >= 5 },
+  { id: 'ace2', icon: '♠♠', name: '雙料王牌', desc: '累計擊落 10 架', test: S => (S.kills || 0) >= 10 },
+  { id: 'triple', icon: '⚡', name: '一戰三殺', desc: '單一任務擊落 3 架以上', test: S => (st(S).maxKills || 0) >= 3 },
+  { id: 'guard', icon: '⛊', name: '守護天空', desc: '防空攔截成功 3 次', test: S => ((st(S).byType || {}).defend || 0) >= 3 },
+  { id: 'safe', icon: '🛡', name: '飛安模範', desc: '連續 20 次安全完成任務', test: S => (st(S).bestStreak || 0) >= 20 },
+  { id: 'land', icon: '🎯', name: '精準降落', desc: '完美降落 10 次', test: S => (st(S).perfect || 0) >= 10 },
+  { id: 'rescue', icon: '✚', name: '救難英雄', desc: '救援類任務成功 5 次', test: S => (st(S).rescue || 0) >= 5 },
+  { id: 'calm', icon: '⚙', name: '臨危不亂', desc: '設備異常時安全返航', test: S => (st(S).emergency || 0) >= 1 },
+  { id: 'bro', icon: '🤝', name: '不放棄隊友', desc: '找回失聯的隊友', test: S => (st(S).wingSaved || 0) >= 1 },
+  { id: 'ally', icon: '🔥', name: '雪中送炭', desc: '支援友軍並讓 2 名友軍飛行員平安', test: S => (st(S).alliesSaved || 0) >= 2 },
+  { id: 'night', icon: '☾', name: '夜鷹', desc: '夜間任務成功 10 次', test: S => (st(S).night || 0) >= 10 },
+  { id: 'storm', icon: '⛈', name: '風暴騎士', desc: '雷雨中完成任務 5 次', test: S => (st(S).storm || 0) >= 5 },
+  { id: 'h100', icon: '⏱', name: '百小時飛行', desc: '累積飛行 100 小時', test: S => S.hours >= 100 },
+  { id: 'h500', icon: '⌛', name: '五百小時飛行', desc: '累積飛行 500 小時', test: S => S.hours >= 500 },
+  { id: 'all', icon: '◈', name: '全能飛行員', desc: '完成 12 種不同類型任務', test: S => Object.keys(st(S).byType || {}).length >= 12 },
+  { id: 'rotor', icon: '🚁', name: '旋翼之友', desc: '駕駛直升機完成 10 次任務', test: S => (st(S).heli || 0) >= 10 },
+  { id: 'fleet', icon: '✈', name: '機隊通', desc: '駕駛 8 種不同機型完成任務', test: S => (st(S).jets || []).length >= 8 },
+  { id: 'teach', icon: '📘', name: '資深教官', desc: '中校以上、120 次任務、平均飛安 85 分以上', test: S => S.rank >= 7 && S.missions >= 120 && S.safetySum / Math.max(1, S.missions) >= 85 },
+  { id: 'legend', icon: '👑', name: '王牌傳奇', desc: '升上最高階並累計擊落 25 架', test: S => S.rank >= 9 && (S.kills || 0) >= 25 },
+];
+export const NPC_RANKS = [[0, '少尉'], [10, '中尉'], [25, '上尉'], [50, '少校'], [90, '中校'], [140, '上校']];
+export const npcRank = n => NPC_RANKS.filter(r => (n || 0) >= r[0]).pop()[1];

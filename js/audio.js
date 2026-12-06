@@ -31,4 +31,17 @@ export class Sound {
   thump(v = .5) { if (!this.ok) return; this.burst(.25, .4 * v, 120); this.tone(55, .2, 'sine', .3 * v); }
   boom() { if (!this.ok) return; this.burst(1.6, .7, 90); this.burst(.8, .4, 400); }
   click() { this.tone(900, .03, 'square', .03); }
+  // ---- 無線電語音：瀏覽器語音合成（中文），依發話者改變音調與語速 ----
+  pickVoice() { if (this.voice !== undefined || !window.speechSynthesis) return this.voice; const vs = speechSynthesis.getVoices(); if (!vs.length) return null;
+    this.voice = vs.find(v => /zh[-_]TW/i.test(v.lang)) || vs.find(v => /zh[-_](HK|Hant)/i.test(v.lang)) || vs.find(v => /^zh/i.test(v.lang)) || null; return this.voice; }
+  speak(text, who = 'tower', urgent = false) { if (!window.speechSynthesis || !this.ok && !text) return; try {
+      const P = { tower: [1, 1.08], wing0: [.85, 1.05], wing1: [1.25, 1.18], wing2: [1.05, 1.1], wing3: [.95, 1], wing4: [1.15, 1.12], enemy: [.6, 1.15], warn: [1.1, 1.25], ally: [.9, 1.12], hq: [.95, 1.02] }[who] || [1, 1.1];
+      const t = String(text).replace(/[「」『』]/g, '').replace(/[A-Z]{2,}/g, m => m.split('').join(' ')).slice(0, 90); if (!t.trim()) return;
+      if (urgent || speechSynthesis.pending && this.qn > 2) { speechSynthesis.cancel(); this.qn = 0; }
+      const u = new SpeechSynthesisUtterance(t); u.lang = 'zh-TW'; const v = this.pickVoice(); if (v) u.voice = v; u.pitch = P[0]; u.rate = P[1]; u.volume = Math.min(1, (this.vol || .7) * (who === 'enemy' ? .6 : 1) + .2);
+      this.qn = (this.qn || 0) + 1; u.onend = () => { this.qn = Math.max(0, this.qn - 1); }; speechSynthesis.speak(u); } catch (e) { } }
+  hush() { try { window.speechSynthesis && speechSynthesis.cancel(); this.qn = 0; } catch (e) { } }
+  // 穿雲氣流聲
+  cloud(on) { if (!this.ok) return; if (!this.cloudG) { const c = this.ctx; this.cloudG = c.createGain(); this.cloudG.gain.value = 0; const f = c.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 450; f.Q.value = .5; const s = c.createBufferSource(); s.buffer = this.brown; s.loop = true; s.start(); s.connect(f).connect(this.cloudG).connect(this.master); }
+    this.cloudG.gain.setTargetAtTime(on ? .22 : 0, this.ctx.currentTime, on ? .15 : .5); }
 }

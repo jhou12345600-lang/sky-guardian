@@ -129,7 +129,7 @@ export class Flight {
       c.y = H ? 500 : rk < 2 ? 3500 : 6000; const drone = H || rk < 2;
       O.splice(at, 0, { k: 'wp', p: c, r: H ? 4000 : 9000, text: drone ? '臨時任務：前往無人機出沒空域' : '臨時任務：前往不明機空域', urgent: true }, { k: 'intercept', p: c, n: 1 + (rk >= 7 ? 1 : 0), hc, type: drone ? 'drone' : 'jet', spd: drone ? (H ? 48 : 115) : 0, alt: c.y, big: !H, text: drone ? '驅離無人機' : '攔截不明機' }); }
     if (!m.check && A && !MISSION_TYPES[T].combat && T !== 'intercept' && T !== 'uav' && T !== 'scramble' && Math.random() < (T === 'pattern' ? .1 : .2) + rk * .04) this.ambushAt = 70 + Math.random() * 160; // 伏擊：任何階段都可能被敵機偷襲
-    O.push({ k: 'land', text: H ? '返回任一基地降落（停機坪、滑行道或跑道）' : '返場降落（任一基地跑道）' }); this.oi = 0;
+    O.push({ k: 'land', text: H ? '返回任一基地降落（停機坪、滑行道或跑道）' : '返場降落（任一基地跑道）' }); this.oi = 0; this.planEvent(T, m);
   }
   makeShip(p, name) { const g = new THREE.Group(); const big = !name.startsWith('漁船'); const L = big ? 140 + Math.random() * 80 : 28, Wd = big ? 22 : 7;
     const hull = new THREE.Mesh(new THREE.BoxGeometry(Wd, big ? 12 : 4, L), new THREE.MeshStandardMaterial({ color: big ? 0x7a2a22 : 0x2f6fa8, roughness: .7 })); hull.position.y = big ? 3 : 1; g.add(hull);
@@ -140,6 +140,49 @@ export class Flight {
     g.position.set(p.x, 0, p.z); g.rotation.y = Math.random() * 6.28; this.add(g); return { g, name, id: false, spd: big ? 7 : 4 }; }
   makeRaft(p) { const g = new THREE.Group(); const raft = new THREE.Mesh(new THREE.CylinderGeometry(3, 3, .8, 16), new THREE.MeshStandardMaterial({ color: 0xff6a00 })); g.add(raft);
     const dye = new THREE.Mesh(new THREE.CircleGeometry(90, 24), new THREE.MeshBasicMaterial({ color: 0x3cff9a, transparent: true, opacity: .45, depthWrite: false })); dye.rotation.x = -Math.PI / 2; dye.position.y = .2; g.add(dye); g.position.set(p.x, .3, p.z); this.add(g); }
+  // ---------------- 隨機突發事件 ----------------
+  planEvent(T, m) { const rk = this.app.save.rank, H = this.heli, A = this.armed; this.evt = null;
+    if (m.check || (T === 'pattern' && rk === 0) || Math.random() > .45 + rk * .03) return;
+    const pool = ['failure', 'retask']; if (m.weather !== 'storm') pool.push('weather'); if (this.wing.length) pool.push('lostWing', 'lostWing');
+    if (A) pool.push('encounter'); if (A && !H) pool.push('allyHelp', 'allyHelp'); if (m.time === 'night' || m.time === 'dusk') pool.push('nightEnc', 'nightEnc');
+    this.evt = { type: pool[(Math.random() * pool.length) | 0], at: 55 + Math.random() * 170 }; }
+  updateEvents() { const E = this.evt, fm = this.fm; if (!E || E.done || this.over || fm.onGround || !this.airOnce || this.flyT < E.at) return; const o = this.obj[this.oi];
+    if (!o || !['wp', 'ident', 'search', 'escort', 'photo', 'formhold'].includes(o.k)) return; E.done = true; this['evt_' + E.type](); this.events.push(E.type); }
+  insertObj(...objs) { this.obj.splice(this.oi, 0, ...objs); }
+  aheadPoint(d, side = 0) { const fm = this.fm, f = fm.forward.clone().setY(0).normalize(), r = V(-f.z, 0, f.x); return fm.pos.clone().addScaledVector(f, d).addScaledVector(r, side); }
+  evt_weather() { const W = this.world; W.setEnvironment(this.m.time, 'storm'); this.m.weather = 'storm'; this.turb = 1;
+    this.say('指揮中心', '指揮中心呼叫，全體注意：前方雷雨胞快速發展，能見度下降，注意亂流與雷擊！', '#cfd8e3'); this.bannerMsg('天候突變', '雷雨胞發展・能見度下降', 2400); if (this.wing[0]) setTimeout(() => this.say(this.wing[0].d.call, '隊長，天氣變得很糟，跟緊我，別進到雲裡太久。', this.wing[0].d.color), 3500); }
+  evt_failure() { const fm = this.fm, H = this.heli; const types = H ? ['engine', 'fuel', 'hyd'] : ['engine', 'fuel', 'hyd']; const t = types[(Math.random() * types.length) | 0];
+    const info = { engine: ['引擎推力下降', '一號引擎異常，最大推力只剩六成'], fuel: ['油箱洩漏', '燃油持續洩漏中'], hyd: ['液壓系統異常', '操縱面反應變慢'] }[t];
+    if (t === 'engine') fm.thrK = .6; if (t === 'hyd') fm.ctrlK = .55; if (t === 'fuel') this.leak = fm.s ? .9 : (this.jet.fm.burnMil || 1) * 1.6;
+    this.caution = info[0]; this.emergency = t; this.obj.splice(this.oi, this.obj.length - this.oi, { k: 'land', emergency: true, text: `緊急返航：${info[0]}，安全降落最近基地` });
+    this.say('座艙警告', `主警告！${info[1]}！`, '#ff5a4f'); this.say('指揮中心', '收到你的緊急狀況，取消原任務，立即返航！最近的基地已清空跑道。', '#cfd8e3'); if (this.wing[0]) this.say(this.wing[0].d.call, '隊長我在你旁邊，陪你回去，慢慢來。', this.wing[0].d.color);
+    this.bannerMsg('飛行設備異常！', `${info[0]}・按 L 可自動返航`, 3000); for (let i = 0; i < 3; i++) this.app.sound.tone(980, .18, 'square', .09, i * .3); this.app.input.rumble(.6, .6, 500); }
+  evt_retask() { const r = this.route(1)[0]; if (!r) return; const A = this.armed, H = this.heli; const c = r.v.clone(); const rest = this.obj.slice(this.oi).filter(o => o.k === 'land');
+    const add = [{ k: 'wp', p: c, r: H ? 3000 : 6000, urgent: true, text: `任務變更：前往${r.n}` }]; if (A) add.push({ k: 'intercept', p: c.clone().setY(H ? 500 : 4000), n: 1, hc: hostileChance(this.app.save.rank) + .1, type: H ? 'drone' : 'jet', spd: H ? 48 : 0, alt: H ? 450 : 4000, text: '查證不明目標' }); else add.push({ k: 'photo', p: c.clone().setY(Math.max(0, this.world.heightAt(c.x, c.z)) + 300), r: 900, maxAgl: 900, text: `偵照${r.n}` });
+    this.obj.splice(this.oi, this.obj.length - this.oi, ...add, ...rest); this.say('指揮中心', `指揮中心呼叫，全體注意，任務內容更新：立即改飛${r.n}，查證可疑目標！`, '#cfd8e3'); this.bannerMsg('任務臨時變更', `改飛 ${r.n}`, 2400); if (this.wing[0]) this.say(this.wing[0].d.call, '收到，跟你一起轉向。', this.wing[0].d.color); }
+  evt_lostWing() { const ws = this.wing.filter(w => w.state === 'air' && !w.landed && !w.rtb && !w.lead); if (!ws.length) return this.evt_retask(); const w = ws[(Math.random() * ws.length) | 0];
+    const p = this.aheadPoint(9000 + Math.random() * 6000, (Math.random() - .5) * 16000); p.y = Math.max(Math.max(0, this.world.heightAt(p.x, p.z)) + (this.heli ? 200 : 900), this.heli ? 300 : 1500); w.lost = { p };
+    this.say(w.d.call, `${w.d.call}……無線電……雜訊……航向……聽不……`, w.d.color); this.say('指揮中心', `${w.d.call}的雷達訊號忽隱忽現，可能是無線電故障迷航。去把他找回來！`, '#cfd8e3');
+    this.insertObj({ k: 'findwing', w, text: `尋找失聯隊友 ${w.d.call}` }); this.bannerMsg('隊友失去聯絡！', `前往 ${w.d.call} 最後位置`, 2600); }
+  evt_encounter() { const H = this.heli, rk = this.app.save.rank; const c = this.aheadPoint(H ? 9000 : 24000, (Math.random() < .5 ? -1 : 1) * (H ? 5000 : 12000)); c.y = H ? 400 : 5000; const goal = this.aheadPoint(H ? 2000 : 6000, 0);
+    const list = this.combat.spawn('hostile', H ? 1 : 2, c, { alt: c.y, type: H ? 'heli' : 'jet', skill: .35 + rk * .06, msl: H ? 0 : rk < 1 ? 0 : 1, mission: 'recon', goal, toward: goal });
+    this.insertObj({ k: 'combat', list, all: list.slice(), n: list.length, type: H ? 'heli' : 'jet', text: '空中相遇：攔截敵偵察編隊' }); this.say('天眼', `空中相遇！${list.length} 架敵偵察機正切入我方空域，在它們完成偵照前攔下來！`, '#ff9d9d'); this.bannerMsg('空中相遇！', '敵偵察編隊出現・允許開火', 2400); this.app.sound.tone(1100, .15, 'square', .08); this.app.sound.tone(1100, .15, 'square', .08, .22); }
+  evt_allyHelp() { const rk = this.app.save.rank; const p = this.aheadPoint(20000, (Math.random() - .5) * 20000); p.y = 4500; const B = this.combat.brain;
+    const allies = B.spawnAllies(2, p, { toward: this.fm.pos, msl: 1 }); const name = allies[0].d.call.replace(/一號$/, ''); const rp = p.clone().addScaledVector(p.clone().sub(this.fm.pos).setY(0).normalize(), 6000); rp.y = 5000;
+    const reds = this.combat.spawn('hostile', 2 + (rk >= 5 ? 1 : 0), rp, { alt: 5000, skill: .4 + rk * .06, msl: rk < 1 ? 0 : rk < 3 ? 1 : 2, mission: 'hunt', goal: p });
+    this.insertObj({ k: 'support', allies, list: reds, name, text: `支援友軍${name}` }); this.say(allies[0].d.call, `Mayday！這裡是${allies[0].d.call}，被敵機咬住了，請求支援！位置在你前方 ${Math.round(p.distanceTo(this.fm.pos) / 1000)} 公里！`, '#7fd8ff');
+    this.bannerMsg('友軍需要協助！', `${name}編隊遭攻擊`, 2600); this.app.sound.tone(1000, .2, 'square', .08); this.app.sound.tone(800, .2, 'square', .08, .25); }
+  evt_nightEnc() { const H = this.heli, c = this.aheadPoint(H ? 8000 : 22000, (Math.random() - .5) * 10000); c.y = H ? 450 : 4500;
+    this.insertObj({ k: 'intercept', p: c, n: 1, hc: this.armed ? hostileChance(this.app.save.rank) + .15 : 0, type: H ? 'drone' : 'jet', spd: H ? 48 : 0, alt: c.y, text: '夜間遭遇：無燈號不明機' });
+    this.say('天眼', '雷達發現一架關閉航行燈的不明機在低能見度中移動，前往查證！', '#ff9d9d'); this.bannerMsg('夜間遭遇', '無燈號不明機・小心接近', 2400); }
+  curList(g) { for (const o of this.obj) { const L = o.all || o.list; if (L && g.members.some(e => L.includes(e))) return o; } return null; }
+  onEnemyReinforce(g) { const o = this.curList(g); if (!o || this.over) return; const hh = g.members[0].type === 'heli'; const rk = this.app.save.rank; const n = 1 + (rk >= 5 ? 1 : 0);
+    const nl = this.combat.spawn('hostile', n, g.home.clone().setY(hh ? 400 : 5000), { alt: hh ? 400 : 5000, type: hh ? 'heli' : 'jet', skill: .4 + rk * .06, msl: hh ? 0 : rk < 3 ? 1 : 2, mission: 'hunt', goal: this.fm.pos, quiet: true, noReinforce: true });
+    if (rk >= 3 && Math.random() < .6 && !this.alliesSent && !this.heli) { this.alliesSent = true; const nb = Object.values(BASES).reduce((a, c) => Math.hypot(a.x - this.fm.pos.x, a.z - this.fm.pos.z) < Math.hypot(c.x - this.fm.pos.x, c.z - this.fm.pos.z) ? a : c); const al = this.combat.brain.spawnAllies(2, V(nb.x, 3000, nb.z), { msl: 2 }); setTimeout(() => this.say(al[0].d.call, `${al[0].d.call}起飛支援，${Math.round(Math.hypot(nb.x - this.fm.pos.x, nb.z - this.fm.pos.z) / 1000)} 公里外，馬上到！`, '#7fd8ff'), 2500); }
+    o.list.push(...nl); if (o.all) o.all.push(...nl); if (o.n) o.n += n; this.say('天眼', `注意！敵方增援 ${n} 架正從外海進入，${Math.round(g.home.distanceTo(this.fm.pos) / 1000)} 公里！`, '#ff9d9d'); this.bannerMsg('敵方增援！', `${n} 架敵機加入戰場`, 2000); this.app.sound.tone(880, .15, 'square', .07); }
+  onEnemyWithdraw(g) { this.withdrawn = (this.withdrawn || 0) + 1; this.say('天眼', `${g.name}編隊撤退了！不要追太遠。`, '#9fd3ff'); this.bannerMsg('敵機撤退', `${g.name}編隊脫離戰場`, 1600); }
+  onEnemyRecon(g) { this.penal('recon' + g.id, 6, '敵偵察機完成偵照'); this.say('天眼', '敵偵察機已完成偵照並脫離，情報外洩！下次要更早攔截。', '#ffb38a'); }
   onStrikeReached(e) { if (this.over) return; this.say('天眼', '敵攻擊機突破防線，目標遭到轟炸！', '#ff5a4f'); this.bannerMsg('防線失守！', '敵攻擊機抵達目標', 3000); this.app.sound.boom(); setTimeout(() => this.finish(false, '敵攻擊機突破防線，目標遭到攻擊'), 2500); }
   findLZ(b) { const W = this.world; let best = null;
     for (let k = 0; k < 220; k++) { const a = Math.random() * 6.283, r = 8000 + Math.random() * 22000; const x = b.x + Math.cos(a) * r, z = b.z + Math.sin(a) * r; const h = W.heightAt(x, z); if (h < 30 || h > 1600) continue;
@@ -149,7 +192,17 @@ export class Flight {
   makeLZ(p) { const g = new THREE.Group(); const pad = new THREE.Mesh(new THREE.RingGeometry(14, 18, 40), new THREE.MeshBasicMaterial({ color: 0xffe14a, side: THREE.DoubleSide, transparent: true, opacity: .9, depthWrite: false })); pad.rotation.x = -Math.PI / 2;
     const hmk = new THREE.Group(); for (const [w, h, x, z] of [[2.5, 14, -4.5, 0], [2.5, 14, 4.5, 0], [9, 2.5, 0, 0]]) { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), pad.material); m.rotation.x = -Math.PI / 2; m.position.set(x, 0, z); hmk.add(m); }
     g.add(pad, hmk); g.position.set(p.x, p.y + .6, p.z); this.add(g); this.lzMark = g; this.lzSmoke = p.clone(); }
-  say(who, text, color = '#fff') { this.radioLog.push({ who, text, color, t: this.t }); if (this.radioLog.length > 6) this.radioLog.shift(); this.app.sound.radio(); }
+  say(who, text, color = '#fff') { this.radioLog.push({ who, text, color, t: this.t }); if (this.radioLog.length > 6) this.radioLog.shift(); this.app.sound.radio();
+    if (this.app.save.settings.voice === false) return; const wi = NPCS.findIndex(n => n.call === who); const key = String(who).startsWith('截獲') ? 'enemy' : ['座艙警告', '雷達'].includes(who) ? 'warn' : wi >= 0 ? 'wing' + wi : ['指揮中心', '天眼', '管制'].includes(who) ? 'hq' : /號$/.test(who) || who === '友軍戰機' ? 'ally' : 'tower';
+    this.app.sound.speak((key === 'enemy' ? '截獲敵方通訊，' : '') + text, key, key === 'warn'); }
+  // 隊友依情境主動發話
+  chatter(dt) { const fm = this.fm, w0 = this.wing.find(w => w.state === 'air' && !w.landed && !w.lost); const F = this.chat = this.chat || {}; if (this.over || !w0) return; const say = (k, t) => { if (!F[k]) { F[k] = 1; this.say(w0.d.call, t, w0.d.color); } };
+    if (this.airOnce && this.flyT > 25) { if (this.m.weather === 'storm') say('wx', '隊長，今天的天氣不太好，雷雨區裡跟緊我。'); else if (this.m.weather === 'cloudy') say('wx', '隊長，雲層有點厚，穿雲時注意儀表。'); else if (this.m.time === 'night') say('wx', '夜航能見度差，我會開著航行燈跟在你旁邊。'); }
+    const fp = fm.fuel / (this.jet.fm.fuel || 1); if (fp < .25) say('fuel', '隊長，油量剩不多了，建議盡快返航。'); if (fp < .1) say('fuel2', '燃油快見底了！現在就回去！');
+    if (this.combat.hp < 50) say('hp', '隊長你冒煙了！先脫離戰場，我掩護你！');
+    if (this.combat.kills > (F.k || 0)) { F.k = this.combat.kills; if (Math.random() < .55 && this.t - (F.kt || -9) > 8) { F.kt = this.t; this.say(w0.d.call, ['漂亮！擊落一架！', '好樣的隊長！', '命中！牠掉下去了！'][(Math.random() * 3) | 0], w0.d.color); } }
+    if (this.combat.threats.length && !F.spot) { F.spot = 1; this.say(w0.d.call, '看到敵機了，我跟著你，注意彼此的六點鐘！', w0.d.color); }
+    if (this.autoLand && !F.rtb) { F.rtb = 1; this.say(w0.d.call, '收到，編隊準備返航。', w0.d.color); } }
   bannerMsg(t, sub = '', ms = 2500) { this.app.banner(t, sub, ms); }
   // ---------------- 主迴圈 ----------------
   update(dt) {
@@ -178,7 +231,12 @@ export class Flight {
       if (this.heli && !this.taxi && fm.onGround && this.airOnce && this.touch && this.touch.base && !this.over && !fm.crashed) { this.autoLand = null; this.taxi = { b: this.touch.base, mode: 'park', path: [], i: 0, parked: false }; this.taxiDone(); } // 直升機：在基地落地即完成停妥
       this.monitor(dt); this.updateObjectives(dt);
     } else if (this.crashT !== undefined) { this.crashT += dt; if (this.crashT < 3) { this.fire.emit(this.wreck, V((Math.random() - .5) * 20, 15 + Math.random() * 20, (Math.random() - .5) * 20), 25, 1.2, 3); this.grey.emit(this.wreck, V(0, 18, 0), 30, 5, 4); } }
-    this.updateModel(dt); if (this.heli) this.updateWingHeli(dt); else this.updateWing(dt); this.updateActors(dt);
+    this.updateModel(dt); if (this.heli) this.updateWingHeli(dt); else this.updateWing(dt); this.updateActors(dt); this.updateEvents(); if (this.leak && !this.over && !fm.onGround) fm.fuel = Math.max(0, fm.fuel - this.leak * dt);
+    this.chatT = (this.chatT || 0) - dt; if (this.chatT <= 0) { this.chatT = 1; this.chatter(); const ic = !fm.onGround && W.inCloud(fm.pos); if (ic !== !!this.inCloudNow) { this.inCloudNow = ic; app.sound.cloud(ic); if (ic && !this.cloudSaid && this.flyT > 30) { this.cloudSaid = true; const w = this.wing.find(x => x.state === 'air' && !x.landed); if (w) this.say(w.d.call, '穿雲中，看不到你了，保持航向與高度！', w.d.color); } } }
+    if (this.inCloudNow) this.shk = Math.max(this.shk || 0, .25 + this.turb * .3);
+    const lk = this.combat.enemies.some(e => !e.dead && !e.out && e.order && e.order.tgt && e.order.tgt.isPlayer && e.k.pos.distanceTo(fm.pos) < 7000 && e.k.vel.clone().normalize().dot(fm.pos.clone().sub(e.k.pos).normalize()) > .93);
+    if (lk && !this.locked && this.t - (this.lockSaidT || -99) > 20) { this.lockSaidT = this.t; this.say('座艙警告', '雷達鎖定警告！', '#ff5a4f'); } this.locked = lk; if (lk && this.t % .7 < dt) app.sound.tone(720, .09, 'square', .05);
+    this.shk = (this.shk || 0) * Math.exp(-dt * 2.5);
     for (const o of this.objs3d) if (o.userData && o.userData.rotors) spinRotors(o, dt);
     this.smoke.update(dt); this.fire.update(dt); this.grey.update(dt);
     this.updateCamera(dt); W.update(dt, this.cam, this.fm.pos);
@@ -431,6 +489,7 @@ export class Flight {
     for (const w of this.wing) {
       const k = w.k; if (w.dmg >= 100 && !w.landed) { w.landed = true; w.rtb = null; w.status = '彈射逃生'; this.combat.boom(k.pos, 1.2); this.say(w.d.call, `${w.d.call}中彈！彈射逃生！`, w.d.color); w.shot = true; }
       if (w.rtb) { this.wingRTB(w, dt); continue; } if (w.landed) { w.model.visible = false; continue; }
+      if (w.lost) { const L = w.lost, op = L.p.clone().add(V(Math.cos(this.t * .12 + w.i) * 2500, 0, Math.sin(this.t * .12 + w.i) * 2500)); w.k.steer(op, 190, dt, 2.5, W); this.flames(w.model, w.k.thr); w.status = '失去聯絡'; continue; }
       if (w.state === 'air' && fm.onGround && this.airOnce && this.touch && !this.touch.crashed) { const sg = this.fm.vel.x * this.touch.base?.fx + this.fm.vel.z * this.touch.base?.fz >= 0 ? 1 : -1; if (this.touch.base) { this.startRTB(w, this.touch.base, sg); if (!this.rtbSaid) { this.rtbSaid = true; this.say(w.d.call, '看到你落地了，我們依序跟進降落。', w.d.color); } continue; } }
       if (w.state === 'wait') { w.status = '跑道待命'; const go = w.lead ? this.t > w.delay : this.started && fm.speed > 15; if (go) { w.delay -= w.lead ? 999 : dt; if (w.lead || w.delay < 0) w.state = 'roll'; } this.gearVis(w.model, 1); continue; }
       if (w.state === 'roll') { w.status = '起飛滑跑'; const f = V(Math.sin(w.hdg), 0, -Math.cos(w.hdg)); let s = k.vel.length() + 8 * dt; k.vel.copy(f).multiplyScalar(s); if (s > 80) k.vel.y = s * .16; k.pos.addScaledVector(k.vel, dt);
@@ -479,6 +538,7 @@ export class Flight {
       if (w.landed) { mu.rpm = Math.max(0, (mu.rpm || 0) - dt * .25); continue; }
       if (w.state === 'wait') { w.status = '停機坪待命'; mu.rpm = Math.min(1, (mu.rpm || 0) + dt * (this.started ? .35 : 0)); const go = w.lead ? this.t > w.delay + 3 : !fm.onGround && this.airOnce; if (go && mu.rpm > .9) { w.state = 'air'; this.say(w.d.call, w.lead ? '領隊離地，跟上來。' : w.d.lines.join, w.d.color); } continue; }
       mu.rpm = 1; const gy = Math.max(0, W.heightAt(k.pos.x, k.pos.z));
+      if (w.lost) { const tg = w.lost.p.clone().add(V(Math.cos(this.t * .1 + w.i) * 800, 0, Math.sin(this.t * .1 + w.i) * 800)); tg.y = Math.max(gy + 120, 250); const dv = tg.sub(k.pos); dv.setLength(Math.min(vmax * .5, dv.length() * .1)); move(w, dv, dt); w.status = '失去聯絡'; continue; }
       if (w.rtb || (fm.onGround && this.airOnce && this.touch && this.touch.base && !w.lead)) { const b = (w.rtb && w.rtb.b) || (this.touch && this.touch.base) || this.base; w.rtb = w.rtb || { b }; const P = this.padPos(b, w.i + 1); const d = V(P.x - k.pos.x, 0, P.z - k.pos.z), dist = d.length();
         w.status = dist > 60 ? '返航中' : '降落中'; const alt = dist > 1500 ? Math.max(b.elev + 250, gy + 150) : b.elev + GEAR_H + Math.max(0, dist - 30) * .14; const sp = Math.min(vmax, Math.sqrt(2 * 3 * Math.max(0, dist - 2)));
         const dv = d.clone().setLength(sp); dv.y = Math.max(-5, Math.min(8, (alt - k.pos.y) * .35)); if (dist < 8) { dv.set(d.x * .5, -Math.max(.8, Math.min(3, (k.pos.y - b.elev - GEAR_H) * .35)), d.z * .5); }
@@ -545,7 +605,7 @@ export class Flight {
       if (o.waves && o.wave < o.waves.length - 1 && !o.list.some(e => e.alive && !e.dead && !e.out)) { const wv = o.waves[++o.wave]; const hh = o.type === 'heli'; const dir = V(Math.cos(this.t), 0, Math.sin(this.t));
         const nl = CB.spawn('hostile', wv.n, fm.pos.clone().addScaledVector(dir, hh ? 6000 : 16000), { alt: hh ? Math.max(350, fm.pos.y) : Math.max(3500, fm.pos.y + 500), type: o.type || 'jet', skill: wv.skill, msl: wv.msl }); o.list = nl; o.all.push(...nl);
         this.say('天眼', `雷達發現第 ${o.wave + 1} 波敵機 ${wv.n} 架高速接近！準備接戰！`, '#ff9d9d'); this.bannerMsg(`第 ${o.wave + 1} 波敵機來襲！`, `${wv.n} 架・檢查彈藥與燃油`, 2400); this.app.sound.tone(880, .15, 'square', .07); this.app.sound.tone(660, .15, 'square', .07, .2); }
-      const live = o.list.filter(e => e.alive && !e.dead && !e.out); const allK = (o.all || o.list).filter(e => e.dead).length; o.text = o.waves && o.waves.length > 1 ? `第 ${o.wave + 1}/${o.waves.length} 波・擊落 ${allK} 架（本波剩 ${live.length}）` : o.ambush ? `擊退伏擊敵機 ${allK}/${o.n}` : `擊落敵機 ${o.list.filter(e => e.dead).length}/${o.n}`; const near = live.reduce((a, e) => !a || e.k.pos.distanceTo(fm.pos) < a.k.pos.distanceTo(fm.pos) ? e : a, null); if (near) bp = near.k.pos; if (!live.length) { this.say('管制', '空域淨空，全部敵機已擊落，返場。', '#9fd3ff'); next('空域淨空'); } }
+      const live = o.list.filter(e => e.alive && !e.dead && !e.out); const allK = (o.all || o.list).filter(e => e.dead).length; const wd = (o.all || o.list).filter(e => e.out && !e.dead && e.kind !== 'drill').length; o.text = (o.waves && o.waves.length > 1 ? `第 ${o.wave + 1}/${o.waves.length} 波・擊落 ${allK} 架（本波剩 ${live.length}）` : o.ambush ? `擊退伏擊敵機 ${allK}/${o.n}` : `擊落敵機 ${allK}/${(o.all || o.list).length}`) + (wd ? `・逼退 ${wd}` : ''); const near = live.reduce((a, e) => !a || e.k.pos.distanceTo(fm.pos) < a.k.pos.distanceTo(fm.pos) ? e : a, null); if (near) bp = near.k.pos; if (!live.length && !(o.waves && o.wave < o.waves.length - 1)) { const wd2 = (o.all || o.list).some(e => e.out && !e.dead); this.say('管制', wd2 ? '敵機撤出空域，我們守住了！返場。' : '空域淨空，全部敵機已擊落，返場。', '#9fd3ff'); next(wd2 ? '敵機撤退・空域淨空' : '空域淨空'); } }
     else if (o.k === 'escort') { const T = this.transport; bp = T.k.pos; const d = fm.pos.distanceTo(T.k.pos);
       if (!T.joined) { if (d < 3000 && !fm.onGround) { T.joined = true; this.say('運輸機', '看到你了，護航機。我們出發。', '#9fe7ff'); } o.text = '與運輸機會合（3 公里內）'; }
       else { if (this.app.save.rank >= 5 && !T.ambush && T.k.pos.distanceTo(V(T.dest.x, T.k.pos.y, T.dest.z)) < T.total * .6) { T.ambush = true; this.combat.spawn('hostile', 2, T.k.pos.clone().addScaledVector(T.k.vel.clone().normalize(), 12000), { alt: T.k.pos.y + 1500 }); this.say('管制', '敵機攔截運輸機航線！允許開火，保護運輸機！', '#ff9d9d'); }
@@ -555,7 +615,7 @@ export class Flight {
       o.text = `保持僚機位置 ${o.t.toFixed(0)}/${o.need} 秒（距離 ${d < 2000 ? d.toFixed(0) + ' 公尺' : (d / 1000).toFixed(1) + ' 公里'}）`; if (o.t >= o.need) { this.formDone = true; this.say(this.leader.d.call, '隊形非常好，解散隊形，各自返場。', this.leader.d.color); next('編隊訓練完成'); } }
     else if (o.k === 'strike') { const CB = this.combat;
       if (!o.list) { o.list = CB.spawn('hostile', o.n, o.start.clone().setY(600), { alt: 600, toward: o.goal, strike: o.goal, skill: o.skill, msl: o.msl, spd: o.spd });
-        if (o.esc) o.list.push(...CB.spawn('hostile', o.esc, o.start.clone().addScaledVector(o.goal.clone().sub(o.start).normalize(), 3000).setY(5000), { alt: 5000, toward: o.goal, skill: o.skill + .05, msl: o.msl }));
+        if (o.esc) { const strikers = o.list.slice(); o.list.push(...CB.spawn('hostile', o.esc, o.start.clone().addScaledVector(o.goal.clone().sub(o.start).normalize(), 3000).setY(5000), { alt: 5000, toward: o.goal, skill: o.skill + .05, msl: o.msl, mission: 'escort', protect: strikers })); }
         this.say('天眼', `${o.n} 架敵攻擊機低空突穿，目標${this.base.name}！${o.esc ? `另有 ${o.esc} 架護航戰機。` : ''}全速攔截，一架都不能放過！`, '#ff9d9d'); this.bannerMsg('敵攻擊機來襲！', `必須在抵達${this.base.name}前全部擊落`, 2800); this.app.sound.tone(880, .2, 'square', .08); this.app.sound.tone(880, .2, 'square', .08, .3); }
       const st = o.list.filter(e => e.strike); const live = st.filter(e => !e.dead && !e.out); const esc = o.list.filter(e => !e.strike && !e.dead && !e.out);
       const nearest = live.reduce((a, e) => Math.min(a, e.toGoal ?? 9e9), 9e9); const near = live.reduce((a, e) => !a || e.k.pos.distanceTo(fm.pos) < a.k.pos.distanceTo(fm.pos) ? e : a, null); if (near) bp = near.k.pos;
@@ -569,6 +629,12 @@ export class Flight {
       o.text = `撐住！支援戰機 ${left.toFixed(0)} 秒後抵達${live.length ? `・追兵距離 ${(near / 1000).toFixed(1)} km` : ''}`;
       if (left < 20 && !o.said) { o.said = true; this.say('友軍戰機', '撐住！我們 20 秒內抵達，馬上把牠們打下來！', '#9fe7ff'); }
       if (left <= 0) { for (const e of live) { e.dead = true; e.alive = false; e.fallV = e.k.vel.clone(); CB.boom(e.k.pos, 1.2); } this.say('友軍戰機', '目標擊落！追兵全滅，你安全了。返航吧！', '#9fe7ff'); next('成功脫離追擊'); } }
+    else if (o.k === 'findwing') { const w = o.w; bp = w.k.pos; const d = w.k.pos.distanceTo(fm.pos); o.text = `尋找失聯隊友 ${w.d.call}（${(d / 1000).toFixed(1)} 公里）`;
+      if (w.landed || w.dmg >= 100) { w.lost = null; next('隊友狀況已回報'); }
+      else if (d < 2000) { w.lost = null; this.say(w.d.call, `看到你了！${w.d.call}無線電故障，現在恢復了。謝謝隊長回來找我！`, w.d.color); const sv = this.app.save.npcs[w.id]; if (sv) sv.bond = Math.min(100, sv.bond + 4); this.wingSaved = (this.wingSaved || 0) + 1; next('找到隊友'); } }
+    else if (o.k === 'support') { const reds = o.list.filter(e => !e.dead && !e.out), al = o.allies.filter(a => !a.dead); const near = reds.reduce((a, e) => !a || e.k.pos.distanceTo(fm.pos) < a.k.pos.distanceTo(fm.pos) ? e : a, null); if (near) bp = near.k.pos;
+      o.text = `支援友軍${o.name}：擊退敵機（剩 ${reds.length}）・友軍存活 ${al.length}/${o.allies.length}`;
+      if (!reds.length) { this.say(o.allies[0].d.call, al.length === o.allies.length ? `${o.name}編隊全員平安，謝謝支援！欠你一次！` : '雖然損失了僚機……謝謝你趕來。', '#7fd8ff'); this.alliesSaved = (this.alliesSaved || 0) + al.length; next('友軍支援完成'); } }
     else if (o.k === 'photo') { bp = o.p; const agl = fm.pos.y - Math.max(0, W.heightAt(fm.pos.x, fm.pos.z)); const d = hd(o.p);
       if (d < o.r && agl < o.maxAgl && !fm.onGround) { this.app.sound.tone(1900, .05, 'square', .05); this.say('偵照', `${o.text.split('：').pop().replace(/（.*）/, '')} 拍攝完成。`, '#ffe08a'); next('偵照完成'); }
       else if (d < o.r * 2 && agl >= o.maxAgl && this.t - (o.hiT || -9) > 4) { o.hiT = this.t; this.bannerMsg('高度太高', '離地 900 公尺以下才拍得清楚', 1200); } }
@@ -600,11 +666,15 @@ export class Flight {
     if (this.over) return; this.over = true; const fm = this.fm, S = this.app.save; this.kills = this.combat ? this.combat.kills : this.kills;
     const done = this.obj.filter(o => o.done).length, total = this.obj.length;
     const form = this.formS.length ? Math.round(100 * this.formS.reduce((a, b) => a + b, 0) / this.formS.length) : (this.wing.length ? 70 : 60);
-    let land = 0; if (this.touch && !fm.crashed) { land = 100 - Math.max(0, this.touch.vs - 1.5) * 12 - Math.max(0, Math.abs(this.touch.off) - 4) * 1.5 - (this.touch.surface !== 'runway' ? 40 : 0); if (!this.touch.zone) land -= 10; land = Math.round(Math.max(0, Math.min(100, land))); }
+    let land = 0; if (this.touch && !fm.crashed) { land = 100 - Math.max(0, this.touch.vs - 1.5) * 12 - Math.max(0, Math.abs(this.touch.off) - 4) * 1.5 - (this.touch.surface !== 'runway' && !this.heli ? 40 : 0); if (!this.touch.zone && !this.heli) land -= 10; if (this.heli) land = 100 - Math.max(0, this.touch.vs - 1) * 15; land = Math.round(Math.max(0, Math.min(100, land))); }
+    const fought = this.combat.enemies.some(e => e.kind === 'hostile' || e.kind === 'drill'); let formF = form;
+    if (fought) { const wk = this.wing.reduce((a, w) => a + (w.kills || 0), 0), ak = this.combat.brain.allies.reduce((a, x) => a + (x.kills || 0), 0); const team = Math.max(0, Math.min(100, 55 + wk * 12 + ak * 6 + (this.alliesSaved || 0) * 8 + (this.wingSaved || 0) * 10 + this.combat.kills * 5 - this.wing.filter(w => w.shot).length * 20 - (this.alliesLost || 0) * 10 + (this.wing.length ? 0 : 10))); formF = Math.round(form * .3 + team * .7); }
     const safety = Math.round(fm.crashed ? 0 : this.safety); const obj = Math.round(100 * done / total);
-    const total100 = Math.round(obj * .35 + safety * .3 + form * .2 + land * .15);
+    const total100 = Math.round(obj * .35 + safety * .3 + formF * .2 + land * .15);
     const hours = this.flyT * 12 / 3600;
-    this.report = { m: this.m, ok, reason, obj, safety, form, land, total: total100, hours, timeS: this.flyT, kills: this.kills, pen: Object.values(this.pen), wing: this.wing.map(w => ({ id: w.d.id, kills: w.kills, landed: w.landed })), maxG: fm.maxGseen, vs: this.touch ? this.touch.vs : null, crashed: !!fm.crashed, roe: this.combat.roe, msl: this.combat.mslFired, wingShot: this.wing.filter(w => w.shot).length };
+    this.report = { m: this.m, ok, reason, obj, safety, form: formF, land, total: total100, hours, timeS: this.flyT, kills: this.kills, pen: Object.values(this.pen), wing: this.wing.map(w => ({ id: w.d.id, kills: w.kills, landed: w.landed })), maxG: fm.maxGseen, vs: this.touch ? this.touch.vs : null, crashed: !!fm.crashed, roe: this.combat.roe, msl: this.combat.mslFired, wingShot: this.wing.filter(w => w.shot).length,
+      team: { wingKills: this.wing.reduce((a, w) => a + (w.kills || 0), 0), allyKills: this.combat.brain.allies.reduce((a, x) => a + (x.kills || 0), 0), alliesLost: this.alliesLost || 0, alliesSaved: this.alliesSaved || 0, withdrawn: this.combat.enemies.filter(e => e.out && !e.dead && e.kind === 'hostile').length, wingSaved: this.wingSaved || 0, events: this.events.slice(), emergency: this.emergency || null, perfect: !!this.perfect, heli: this.heli, ambush: !!this.obj.find(o => o.ambush && o.done), type: this.m.type } };
+    if (ok && this.emergency) this.report.reason = `緊急狀況（${this.caution}）下安全返航`;
     this.bannerMsg(ok ? '任務完成' : '任務失敗', reason, 3200); this.endT = ok ? 3.5 : 3.8;
     if (ok) for (const w of this.wing) if (!w.landed && Math.random() < .7) { this.say(w.d.call, w.d.lines.good, w.d.color); break; }
   }
@@ -621,7 +691,7 @@ export class Flight {
     if (this.mode === 'cockpit' && !fm.crashed) {
       cam.position.copy(V(...this.jet.eye).applyQuaternion(fm.q).add(fm.pos)); cam.up.set(0, 1, 0);
       cam.quaternion.copy(fm.q).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(lk.y, lk.x, 0, 'YXZ')));
-      if (shakeOn) { const sh = (fm.onGround ? Math.min(1, fm.speed / 80) * .004 : 0) + this.turb * .004 + (fm.g > 6 ? .002 : 0); cam.position.add(V((Math.random() - .5) * sh, (Math.random() - .5) * sh, 0)); }
+      if (shakeOn) { const sh = (fm.onGround ? Math.min(1, fm.speed / 80) * .004 : 0) + this.turb * .004 + (fm.g > 6 ? .002 : 0) + (this.shk || 0) * .05; cam.position.add(V((Math.random() - .5) * sh, (Math.random() - .5) * sh, 0)); }
       fovT = baseFov * this.fovZ;
     } else if (this.mode === 'chase' || this.mode === 'far' || fm.crashed) {
       const far = this.mode === 'far', hk = this.heli ? 1.35 : 1, dist = (far ? 50 : 21) * hk * this.zoom, h = (far ? 10 : 4.4) * hk * (.6 + .4 * this.zoom);
@@ -649,6 +719,7 @@ export class Flight {
       const gy = this.world.groundAt(cam.position.x, cam.position.z).h; if (cam.position.y < gy + 2) cam.position.y = gy + 2;
       cam.up.set(0, 1, 0); cam.lookAt(p);
     }
+    if (shakeOn && this.mode !== 'cockpit' && (this.shk || 0) > .02) { const sh = this.shk * .9; cam.position.add(V((Math.random() - .5) * sh, (Math.random() - .5) * sh, (Math.random() - .5) * sh)); }
     cam.fov += (fovT - cam.fov) * Math.min(1, dt * 6); cam.updateProjectionMatrix();
   }
   // ---------------- HUD ----------------
@@ -658,6 +729,9 @@ export class Flight {
     const s = H / 900, cx = W / 2, cy = H * .47, R = H * .26; const ck = this.mode === 'cockpit', le = this.lookEff || { x: 0, y: 0 }, looking = Math.abs(le.x) < .2 && Math.abs(le.y) < .2;
     const col = this.m.time === 'night' ? 'rgba(120,255,170,.95)' : '#46ff8c'; c.strokeStyle = col; c.fillStyle = col; c.lineWidth = Math.max(1.5, 1.8 * s); c.shadowColor = 'rgba(0,18,6,1)'; c.shadowBlur = 5 * s;
     c.font = `700 ${Math.round(16 * s)}px Rajdhani, "Noto Sans TC", sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle';
+    if (this.inCloudNow) { c.save(); c.shadowBlur = 0; c.fillStyle = `rgba(225,232,240,${.18 + this.turb * .12})`; c.fillRect(0, 0, W, H); c.restore(); }
+    if ((this.caution || this.locked) && Math.floor(this.t * 2.5) % 2 === 0) { c.save(); c.shadowBlur = 0; c.fillStyle = 'rgba(255,60,50,.9)'; c.font = `800 ${Math.round(17 * s)}px Rajdhani, "Noto Sans TC", sans-serif`;
+      if (this.caution) c.fillText(`MASTER CAUTION・${this.caution}`, cx, H * .13); if (this.locked) c.fillText('LOCK・雷達鎖定', cx, H * .13 + (this.caution ? 24 * s : 0)); c.restore(); }
     const att = fm.attitude(); const P = fm.pos, cam = this.cam.position;
     if (ck && looking) { // 俯仰梯
       c.save(); c.beginPath(); c.rect(cx - R * 1.05, cy - R * 1.05, R * 2.1, R * 2.1); c.clip(); const h = att.hdg * D2R;
@@ -750,7 +824,7 @@ export class Flight {
     for (const o of this.obj) if (o.ships && !o.done) for (const s of o.ships) dot(s.g.position, s.id ? '#6b7d6f' : '#ffe08a', 3.5);
     if (this.rescue) { const o = this.obj.find(q => q.k === 'search'); if (o && o.found) dot(this.rescue, '#ff9a4a', 5); }
     for (const w of this.wing) if (!w.landed) dot(w.k.pos, w.d.color, 3.5);
-    if (this.transport) dot(this.transport.k.pos, '#8fe9ff', 5); for (const e of this.combat.enemies) if (e.alive && !e.out && !e.dead && e.m.visible) dot(e.k.pos, e.kind === 'unknown' ? '#ffd84a' : '#ff5a5a', 4.5); for (const mm of this.combat.missiles) dot(mm.pos, mm.owner === 'enemy' ? '#ff9d9d' : '#ffffff', 2.2);
+    if (this.transport) dot(this.transport.k.pos, '#8fe9ff', 5); for (const e of this.combat.enemies) if (e.alive && !e.out && !e.dead && e.m.visible) dot(e.k.pos, e.kind === 'unknown' ? '#ffd84a' : '#ff5a5a', 4.5); for (const al of this.combat.brain.allies) if (!al.dead && !al.out) dot(al.k.pos, '#7fd8ff', 4); for (const mm of this.combat.missiles) dot(mm.pos, mm.owner === 'enemy' ? '#ff9d9d' : '#ffffff', 2.2);
     g.restore(); g.fillStyle = '#7dffb0'; g.beginPath(); g.moveTo(c, c - 8); g.lineTo(c - 6, c + 6); g.lineTo(c + 6, c + 6); g.closePath(); g.fill();
     g.font = `bold ${N * .055}px Rajdhani`; g.textAlign = 'left'; g.fillText(`${range / 1000} km`, 8, N - 8); g.textAlign = 'right'; g.fillText(`HDG ${String(Math.round(att.hdg)).padStart(3, '0')}`, N - 8, 16);
   }

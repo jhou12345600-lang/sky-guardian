@@ -136,14 +136,14 @@ export class FlightModel {
   get speed() { return this.vel.length(); }
   get forward() { return _f.copy(AZ).applyQuaternion(this.q); }
   attitude() { _e.setFromQuaternion(this.q, 'YXZ'); return { pitch: _e.x, roll: _e.z, hdg: ((-_e.y * 180 / Math.PI) % 360 + 360) % 360 }; }
-  thrust(t) { const s = this.s; let a = t <= .9 ? s.thrustMil * t / .9 : s.thrustMil + (s.thrustAB - s.thrustMil) * (t - .9) / .1; return this.fuel > 0 ? a : 0; }
+  thrust(t) { const s = this.s; let a = t <= .9 ? s.thrustMil * t / .9 : s.thrustMil + (s.thrustAB - s.thrustMil) * (t - .9) / .1; return this.fuel > 0 ? a * (this.thrK ?? 1) : 0; } // thrK：引擎故障時推力下降
   step(dt, inp, world, turb = 0) {
     const s = this.s; const spd = this.vel.length(); const rho = Math.exp(-Math.max(0, this.pos.y) / 9000);
     const f = _f.copy(AZ).applyQuaternion(this.q), u = _u.set(0, 1, 0).applyQuaternion(this.q), r = _r.set(1, 0, 0).applyQuaternion(this.q);
     // 機體座標速度
     const vb = _v.copy(this.vel).applyQuaternion(_q.copy(this.q).invert());
     const alpha = spd > 5 ? Math.atan2(-vb.y, -vb.z) : 0, beta = spd > 5 ? Math.atan2(vb.x, -vb.z) : 0; this.alpha = alpha;
-    const aS = .3; const eff = Math.min(1, Math.max(.06, (spd * Math.sqrt(rho) - 20) / 95)) * (1 - .25 * Math.min(1, Math.max(0, (spd - 380) / 250)));
+    const aS = .3; const eff = Math.min(1, Math.max(.06, (spd * Math.sqrt(rho) - 20) / 95)) * (1 - .25 * Math.min(1, Math.max(0, (spd - 380) / 250))) * (this.ctrlK ?? 1); // ctrlK：液壓故障時操控變鈍
     // 操縱
     let pitchIn = inp.pitch, rollIn = inp.roll, yawIn = inp.yaw;
     if (this.easy && !this.onGround && alpha > aS * .85 && pitchIn > 0) pitchIn *= Math.max(0, 1 - (alpha - aS * .85) / (aS * .15));
@@ -339,10 +339,10 @@ export class HeliModel {
       const g = world.groundAt(this.pos.x, this.pos.z); if (g.surface === 'water') this.crash('落海'); return;
     }
     const perf = clamp(1.15 - Math.max(0, this.pos.y) / (s.ceil || 6000), .15, 1); const acc = s.accel;
-    this.u += clamp(this.spdT - this.u, -acc * 1.25 * dt, acc * dt);
-    let vt = vsT * (vsT > 0 ? perf : 1); if (!fuelOk) { vt = -9; this.spdT = Math.max(25, this.spdT * .99); }
+    this.u += clamp(Math.min(this.spdT, s.vmax * (this.thrK ?? 1)) - this.u, -acc * 1.25 * dt, acc * dt);
+    let vt = vsT * (vsT > 0 ? perf * (this.thrK ?? 1) : 1); if (!fuelOk) { vt = -9; this.spdT = Math.max(25, this.spdT * .99); }
     this.vs += clamp(vt - this.vs, -5 * dt, 4 * dt); if (turb) this.vs += (Math.random() - .5) * turb * 6 * dt;
-    this.yr += clamp(turnT - this.yr, -1.4 * dt, 1.4 * dt); this.hdg += this.yr * dt;
+    this.yr += clamp(turnT * (this.ctrlK ?? 1) - this.yr, -1.4 * dt, 1.4 * dt); this.hdg += this.yr * dt;
     const fx = Math.sin(this.hdg), fz = -Math.cos(this.hdg); this.vel.set(fx * this.u, this.vs, fz * this.u);
     if (turb) { this.vel.x += (Math.random() - .5) * turb * 2; this.vel.z += (Math.random() - .5) * turb * 2; }
     this.pos.addScaledVector(this.vel, dt);

@@ -277,13 +277,16 @@ export class World {
     const mat = new THREE.ShaderMaterial({ uniforms: this.cloudU, vertexShader: cloudVS, fragmentShader: cloudFS, transparent: true, depthWrite: false });
     this.clouds = new THREE.Mesh(g, mat); this.clouds.frustumCulled = false; this.clouds.renderOrder = 2; this.scene.add(this.clouds); this.cloudGeo = g;
   }
+  inCloud(p) { const L = this.cloudCl; if (!L) return false; for (const c of L) if (p.y > c.y0 && p.y < c.y1 && Math.abs(p.x - c.x) < c.r && Math.abs(p.z - c.z) < c.r && Math.hypot(p.x - c.x, p.z - c.z) < c.r) return true; return false; }
   makeClouds(weather) {
     const g = this.cloudGeo; const P = g.attributes.iPos.array, S = g.attributes.iSize.array, Sh = g.attributes.iShade.array, R = g.attributes.iRot.array;
     const clusters = weather === 'storm' ? 420 : weather === 'cloudy' ? 300 : 90; let n = 0;
     const base = weather === 'storm' ? 900 : weather === 'cloudy' ? 1500 : 1800;
+    this.cloudCl = [];
     for (let c = 0; c < clusters && n < this.cMax - 20; c++) {
       const cx = (Math.random() - .5) * 170000, cz = (Math.random() - .5) * 220000, cy = base + Math.random() * (weather === 'clear' ? 1500 : 900);
       const k = weather === 'clear' ? 6 + Math.random() * 8 : 8 + Math.random() * 10, spread = weather === 'clear' ? 700 : 1300;
+      this.cloudCl.push({ x: cx, z: cz, y0: cy - 150, y1: cy + spread * .35 + 250, r: spread * 1.05 });
       for (let i = 0; i < k; i++) { P[n * 3] = cx + (Math.random() - .5) * spread * 2; P[n * 3 + 1] = cy + Math.random() * spread * .35; P[n * 3 + 2] = cz + (Math.random() - .5) * spread * 2;
         S[n] = (weather === 'clear' ? 600 : 1100) + Math.random() * 900; Sh[n] = (P[n * 3 + 1] - cy) / (spread * .35); R[n] = Math.random() * 6.28; n++; }
     }
