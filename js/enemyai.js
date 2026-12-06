@@ -28,6 +28,7 @@ export class EnemyBrain {
     if (!fm.onGround && !fm.crashed && !fl.over) out.push({ pos: fm.pos, vel: fm.vel, isPlayer: true, key: 'player', fwd: fm.forward });
     for (const w of fl.wing) if (w.state === 'air' && !w.landed && !w.rtb && !w.lost) out.push({ pos: w.k.pos, vel: w.k.vel, wing: w, key: w, fwd: w.k.vel.clone().normalize() });
     for (const a of this.allies) if (!a.dead && !a.out) out.push({ pos: a.k.pos, vel: a.k.vel, ally: a, key: a, fwd: a.k.vel.clone().normalize() });
+    if (fl.mpBlues) out.push(...fl.mpBlues());
     return out;
   }
   update(dt) {

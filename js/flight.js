@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { buildJet, buildAircraft, buildTransport, FlightModel, HeliModel, KinAircraft, spinRotors, GEAR_H } from './aircraft.js';
 import { Combat } from './combat.js';
 import { apGuide } from './apguide.js';
+import { installMP } from './mpflight.js';
 import { JETS, BASES, NPCS, COMMANDS, MISSION_TYPES, ll2xz, hostileChance, armed, CITIES, threatLevel } from './data.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -53,7 +54,7 @@ export class Flight {
     this.mode = ['cockpit', 'chase', 'far', 'cine'].includes(S.settings.view) ? S.settings.view : 'chase'; this.zoom = 1; this.fovZ = 1; this.lk = { x: 0, y: 0 }; this.lookEff = this.lk; this.cmd = 0; this.radioLog = []; this.helpT = 25; this.flyT = 0; this.started = false;
     W.setEnvironment(m.time, m.weather); this.turb = m.weather === 'storm' ? 1 : m.weather === 'cloudy' ? .25 : 0;
     const jet = this.jet = JETS[S.jet] || JETS.f16; const H = this.heli = jet.cat === 'heli'; this.armed = armed(jet.id); const fm = this.fm = H ? new HeliModel(jet.fm, S.settings.easy) : new FlightModel(jet.fm, S.settings.easy);
-    const st = H ? this.padPos(BASES[m.base], 0) : W.runwayStart(m.base, 380, 0); fm.place(st.x, st.y + GEAR_H, st.z, st.hdg); app.input.throttle = 0; app.input.absMode = false; app.input.lookX = app.input.lookY = 0;
+    this.base = BASES[m.base]; this.mpInit(m); const st = this.mp && this.mpSlot > 0 ? this.mpSpawn(W, m, H) : H ? this.padPos(BASES[m.base], 0) : W.runwayStart(m.base, 380, 0); fm.place(st.x, st.y + GEAR_H, st.z, st.hdg); app.input.throttle = 0; app.input.absMode = false; app.input.lookX = app.input.lookY = 0;
     this.model = buildAircraft(jet.id, { serial: jet.serial }); this.add(this.model);
     this.cockpit = buildCockpit(jet.id, app.radar); this.cockpit.position.set(...jet.eye); this.model.add(this.cockpit);
     this.base = BASES[m.base]; this.safety = 100; this.pen = {}; this.formS = []; this.kills = 0; this.events = []; this.touch = null; this.threatT = 0;
@@ -84,7 +85,7 @@ export class Flight {
   }
   add(o) { this.scene.add(o); this.objs3d.push(o); return o; }
   padPos(b, i) { const u = -200 - i * 45, v = 270; return { x: b.x + b.fx * u + b.rx * v, z: b.z + b.fz * u + b.rz * v, y: b.elev + .15, hdg: b.hdg }; } // 直升機停機坪
-  dispose() { if (this.combat) this.combat.dispose(); for (const o of this.objs3d) this.scene.remove(o); this.smoke.dispose(this.scene); this.fire.dispose(this.scene); this.grey.dispose(this.scene); for (const r of this.trails) this.scene.remove(r.mesh); this.app.sound.engine(0, 0, false, false, false); }
+  dispose() { this.mpDispose && this.mpDispose(); if (this.combat) this.combat.dispose(); for (const o of this.objs3d) this.scene.remove(o); this.smoke.dispose(this.scene); this.fire.dispose(this.scene); this.grey.dispose(this.scene); for (const r of this.trails) this.scene.remove(r.mesh); this.app.sound.engine(0, 0, false, false, false); }
   pt(lon, lat, alt) { const p = ll2xz(lon, lat); return V(p.x, Math.max(alt, this.world.heightAt(p.x, p.z) + 900), p.z); }
   seaPoint() { const b = this.base; const east = b.lon > 121.1; for (let k = 0; k < 40; k++) { const lon = east ? 121.95 + Math.random() * .25 : 119.85 + Math.random() * .25, lat = Math.max(22.3, Math.min(25.1, b.lat + (Math.random() - .5) * .8)); const p = ll2xz(lon, lat); if (this.world.heightAt(p.x, p.z) < -30) return V(p.x, 0, p.z); } const p = ll2xz(east ? 122.1 : 119.9, b.lat); return V(p.x, 0, p.z); }
   route(n) { const b = this.base, R = this.heli ? 38000 : 75000; let cand = POI.map(p => ({ n: p[0], v: this.pt(p[1], p[2], this.heli ? 300 : p[3]) })).filter(c => (!(this.heli || this.lowRoute) || this.world.heightAt(c.v.x, c.v.z) < 1500) && Math.hypot(c.v.x - b.x, c.v.z - b.z) < R && Math.hypot(c.v.x - b.x, c.v.z - b.z) > (this.heli ? 5000 : 9000));
@@ -92,6 +93,7 @@ export class Flight {
     cand.sort(() => Math.random() - .5); cand = cand.slice(0, n); const out = []; let cur = V(b.x, 0, b.z); while (cand.length) { cand.sort((a, c) => a.v.distanceTo(cur) - c.v.distanceTo(cur)); const c = cand.shift(); out.push(c); cur = c.v; } return out; }
   buildObjectives(m) {
     const O = this.obj = [{ k: 'takeoff', text: '起飛並爬升至 150 公尺' }]; const b = this.base;
+    if (this.mpGuest) { O.push({ k: 'mirror', text: '跟隨房主完成任務' }, { k: 'land', text: this.heli ? '返回任一基地降落（停機坪、滑行道或跑道）' : '返場降落（任一基地跑道）' }); this.oi = 0; return; }
     const loc = (u, v, y) => V(b.x + b.fx * u + b.rx * v, b.elev + y, b.z + b.fz * u + b.rz * v);
     const wps = (list) => list.forEach((w, i) => O.push({ k: 'wp', p: w.v, r: 2500, text: `航點 ${i + 1}：${w.n}` }));
     const T = m.check ? m.checkType : m.type;
@@ -192,7 +194,8 @@ export class Flight {
   makeLZ(p) { const g = new THREE.Group(); const pad = new THREE.Mesh(new THREE.RingGeometry(14, 18, 40), new THREE.MeshBasicMaterial({ color: 0xffe14a, side: THREE.DoubleSide, transparent: true, opacity: .9, depthWrite: false })); pad.rotation.x = -Math.PI / 2;
     const hmk = new THREE.Group(); for (const [w, h, x, z] of [[2.5, 14, -4.5, 0], [2.5, 14, 4.5, 0], [9, 2.5, 0, 0]]) { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), pad.material); m.rotation.x = -Math.PI / 2; m.position.set(x, 0, z); hmk.add(m); }
     g.add(pad, hmk); g.position.set(p.x, p.y + .6, p.z); this.add(g); this.lzMark = g; this.lzSmoke = p.clone(); }
-  say(who, text, color = '#fff') { this.radioLog.push({ who, text, color, t: this.t }); if (this.radioLog.length > 6) this.radioLog.shift(); this.app.sound.radio();
+  say(who, text, color = '#fff', noRelay) { this.radioLog.push({ who, text, color, t: this.t }); if (this.radioLog.length > 6) this.radioLog.shift(); this.app.sound.radio();
+    if (this.mpHost && !noRelay && (['天眼', '指揮中心', '管制', '演習管制', '救援協調', '友軍戰機'].includes(who) || String(who).startsWith('截獲') || /號$/.test(who))) this.mp.broadcast({ t: 'say', who, text, color });
     if (this.app.save.settings.voice === false) return; const wi = NPCS.findIndex(n => n.call === who); const key = String(who).startsWith('截獲') ? 'enemy' : ['座艙警告', '雷達'].includes(who) ? 'warn' : wi >= 0 ? 'wing' + wi : ['指揮中心', '天眼', '管制'].includes(who) ? 'hq' : /號$/.test(who) || who === '友軍戰機' ? 'ally' : 'tower';
     this.app.sound.speak((key === 'enemy' ? '截獲敵方通訊，' : '') + text, key, key === 'warn'); }
   // 隊友依情境主動發話
@@ -231,7 +234,7 @@ export class Flight {
       if (this.heli && !this.taxi && fm.onGround && this.airOnce && this.touch && this.touch.base && !this.over && !fm.crashed) { this.autoLand = null; this.taxi = { b: this.touch.base, mode: 'park', path: [], i: 0, parked: false }; this.taxiDone(); } // 直升機：在基地落地即完成停妥
       this.monitor(dt); this.updateObjectives(dt);
     } else if (this.crashT !== undefined) { this.crashT += dt; if (this.crashT < 3) { this.fire.emit(this.wreck, V((Math.random() - .5) * 20, 15 + Math.random() * 20, (Math.random() - .5) * 20), 25, 1.2, 3); this.grey.emit(this.wreck, V(0, 18, 0), 30, 5, 4); } }
-    this.updateModel(dt); if (this.heli) this.updateWingHeli(dt); else this.updateWing(dt); this.updateActors(dt); this.updateEvents(); if (this.leak && !this.over && !fm.onGround) fm.fuel = Math.max(0, fm.fuel - this.leak * dt);
+    this.updateModel(dt); if (this.heli) this.updateWingHeli(dt); else this.updateWing(dt); this.updateActors(dt); this.mpTick(dt); this.updateEvents(); if (this.leak && !this.over && !fm.onGround) fm.fuel = Math.max(0, fm.fuel - this.leak * dt);
     this.chatT = (this.chatT || 0) - dt; if (this.chatT <= 0) { this.chatT = 1; this.chatter(); const ic = !fm.onGround && W.inCloud(fm.pos); if (ic !== !!this.inCloudNow) { this.inCloudNow = ic; app.sound.cloud(ic); if (ic && !this.cloudSaid && this.flyT > 30) { this.cloudSaid = true; const w = this.wing.find(x => x.state === 'air' && !x.landed); if (w) this.say(w.d.call, '穿雲中，看不到你了，保持航向與高度！', w.d.color); } } }
     if (this.inCloudNow) this.shk = Math.max(this.shk || 0, .25 + this.turb * .3);
     const lk = this.combat.enemies.some(e => !e.dead && !e.out && e.order && e.order.tgt && e.order.tgt.isPlayer && e.k.pos.distanceTo(fm.pos) < 7000 && e.k.vel.clone().normalize().dot(fm.pos.clone().sub(e.k.pos).normalize()) > .93);
@@ -646,6 +649,7 @@ export class Flight {
     else if (o.k === 'lz') { bp = o.p; const d = hd(o.p); if (d < 1500 && !o.said) { o.said = true; this.say('地面', '降落場已看見，煙霧標示風向。在黃色圓圈內降落。', '#ffb38a'); }
       if (fm.onGround && d < 30 && fm.speed < 1) { o.t += dt; o.text = `傷患登機中 ${o.t.toFixed(0)}/8 秒`; if (o.t >= 8) { this.say('地面', '傷患已上機，可以起飛！按 W 垂直起飛。', '#ffb38a'); this.airOnce = false; if (this.lzMark) this.lzMark.visible = false; this.lzSmoke = null; next('傷患登機完成'); } }
       else o.text = fm.onGround && d >= 30 ? `請在黃色圓圈內降落（偏離 ${d.toFixed(0)} m）` : `在降落場標記內降落（${d < 2000 ? d.toFixed(0) + ' 公尺' : (d / 1000).toFixed(1) + ' 公里'}）`; }
+    else if (o.k === 'mirror') { bp = this.mpMirror(o, next); }
     else if (o.k === 'land') { const b = this.touch && this.touch.base ? this.touch.base : this.base; if (this.heli) { const pp = this.padPos(b, 0); bp = fm.onGround ? null : V(pp.x, b.elev + 150, pp.z); } else bp = fm.onGround ? null : V(b.x - b.fx * 9000, b.elev + 500, b.z - b.fz * 9000);
     }
     this.bp = bp; const bc = this.beacon; bc.visible = !!bp && !['land', 'combat', 'intercept', 'drill', 'hoist', 'lz', 'strike', 'evade'].includes(o.k); if (bp) { bc.position.set(bp.x, Math.max(0, bp.y), bp.z); bc.userData.beam.position.y = -Math.max(0, bp.y) + 3000; bc.userData.ring.scale.setScalar(o.r ? o.r / 400 * .35 : 1); }
@@ -675,7 +679,7 @@ export class Flight {
     this.report = { m: this.m, ok, reason, obj, safety, form: formF, land, total: total100, hours, timeS: this.flyT, kills: this.kills, pen: Object.values(this.pen), wing: this.wing.map(w => ({ id: w.d.id, kills: w.kills, landed: w.landed })), maxG: fm.maxGseen, vs: this.touch ? this.touch.vs : null, crashed: !!fm.crashed, roe: this.combat.roe, msl: this.combat.mslFired, wingShot: this.wing.filter(w => w.shot).length,
       team: { wingKills: this.wing.reduce((a, w) => a + (w.kills || 0), 0), allyKills: this.combat.brain.allies.reduce((a, x) => a + (x.kills || 0), 0), alliesLost: this.alliesLost || 0, alliesSaved: this.alliesSaved || 0, withdrawn: this.combat.enemies.filter(e => e.out && !e.dead && e.kind === 'hostile').length, wingSaved: this.wingSaved || 0, events: this.events.slice(), emergency: this.emergency || null, perfect: !!this.perfect, heli: this.heli, ambush: !!this.obj.find(o => o.ambush && o.done), type: this.m.type } };
     if (ok && this.emergency) this.report.reason = `緊急狀況（${this.caution}）下安全返航`;
-    this.bannerMsg(ok ? '任務完成' : '任務失敗', reason, 3200); this.endT = ok ? 3.5 : 3.8;
+    this.bannerMsg(ok ? '任務完成' : '任務失敗', reason, 3200); this.endT = ok ? 3.5 : 3.8; if (this.mpHost) this.mpSendObj();
     if (ok) for (const w of this.wing) if (!w.landed && Math.random() < .7) { this.say(w.d.call, w.d.lines.good, w.d.color); break; }
   }
   // ---------------- 攝影機 ----------------
@@ -729,6 +733,7 @@ export class Flight {
     const s = H / 900, cx = W / 2, cy = H * .47, R = H * .26; const ck = this.mode === 'cockpit', le = this.lookEff || { x: 0, y: 0 }, looking = Math.abs(le.x) < .2 && Math.abs(le.y) < .2;
     const col = this.m.time === 'night' ? 'rgba(120,255,170,.95)' : '#46ff8c'; c.strokeStyle = col; c.fillStyle = col; c.lineWidth = Math.max(1.5, 1.8 * s); c.shadowColor = 'rgba(0,18,6,1)'; c.shadowBlur = 5 * s;
     c.font = `700 ${Math.round(16 * s)}px Rajdhani, "Noto Sans TC", sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle';
+    if (this.remotes && this.remotes.size) { c.save(); c.shadowBlur = 3; c.fillStyle = '#9dffb0'; c.font = `700 ${Math.round(13 * s)}px "Noto Sans TC", sans-serif`; for (const rp of this.remotes.values()) { if (rp.crashed) continue; const p = rp.pos.clone().add(V(0, 6, 0)).project(this.cam); if (p.z > 1 || Math.abs(p.x) > 1.1 || Math.abs(p.y) > 1.1) continue; const d = rp.pos.distanceTo(this.fm.pos); c.fillText(`▼ ${rp.call}${d > 400 ? ` ${(d / 1000).toFixed(1)}km` : ''}`, (p.x + 1) / 2 * W, (1 - p.y) / 2 * H); } c.restore(); }
     if (this.inCloudNow) { c.save(); c.shadowBlur = 0; c.fillStyle = `rgba(225,232,240,${.18 + this.turb * .12})`; c.fillRect(0, 0, W, H); c.restore(); }
     if ((this.caution || this.locked) && Math.floor(this.t * 2.5) % 2 === 0) { c.save(); c.shadowBlur = 0; c.fillStyle = 'rgba(255,60,50,.9)'; c.font = `800 ${Math.round(17 * s)}px Rajdhani, "Noto Sans TC", sans-serif`;
       if (this.caution) c.fillText(`MASTER CAUTION・${this.caution}`, cx, H * .13); if (this.locked) c.fillText('LOCK・雷達鎖定', cx, H * .13 + (this.caution ? 24 * s : 0)); c.restore(); }
@@ -803,7 +808,7 @@ export class Flight {
     this.uiT = (this.uiT || 0) - dt; if (this.uiT > 0) return; this.uiT = .1; const $ = this.app.$; const fm = this.fm;
     $('#mTitle').textContent = this.m.title; $('#mObj').innerHTML = this.obj.map((o, i) => `<li class="${o.done ? 'done' : i === this.oi ? 'cur' : ''}">${esc(o.text)}</li>`).join('');
     $('#radioLog').innerHTML = this.radioLog.filter(r => this.t - r.t < 14).map(r => `<div><b style="color:${r.color}">${esc(r.who)}</b>${esc(r.text)}</div>`).join('');
-    $('#wingList').innerHTML = this.wing.map(w => `<div><i style="background:${w.d.color}"></i><b>${esc(w.d.call)}</b><span>${esc(w.status)}</span><small>${COMMANDS[w.cmd]}</small></div>`).join('') || '<div class="muted">單機任務</div>';
+    $('#wingList').innerHTML = this.wing.map(w => `<div><i style="background:${w.d.color}"></i><b>${esc(w.d.call)}</b><span>${esc(w.status)}</span><small>${COMMANDS[w.cmd]}</small></div>`).join('') + [...this.remotes.values()].map(r => `<div><i style="background:#9dffb0"></i><b>${esc(r.call || '隊員')}</b><span>${r.crashed ? '已彈射' : r.onGround ? '地面' : `${Math.round(r.pos.distanceTo(this.fm.pos) / 100) / 10} km`}</span><small>玩家</small></div>`).join('') || '<div class="muted">單機任務</div>';
     $('#cmdBar').innerHTML = this.wing.length ? COMMANDS.map((c, i) => `<span class="${i === this.cmd ? 'on' : ''}">${i + 1} ${c}</span>`).join('') : '';
     $('#flightHint').style.opacity = this.helpT > 0 ? 1 : 0;
     $('#viewTag').textContent = VIEWN[this.mode] + '・C 切換・滾輪縮放';
@@ -824,9 +829,10 @@ export class Flight {
     for (const o of this.obj) if (o.ships && !o.done) for (const s of o.ships) dot(s.g.position, s.id ? '#6b7d6f' : '#ffe08a', 3.5);
     if (this.rescue) { const o = this.obj.find(q => q.k === 'search'); if (o && o.found) dot(this.rescue, '#ff9a4a', 5); }
     for (const w of this.wing) if (!w.landed) dot(w.k.pos, w.d.color, 3.5);
-    if (this.transport) dot(this.transport.k.pos, '#8fe9ff', 5); for (const e of this.combat.enemies) if (e.alive && !e.out && !e.dead && e.m.visible) dot(e.k.pos, e.kind === 'unknown' ? '#ffd84a' : '#ff5a5a', 4.5); for (const al of this.combat.brain.allies) if (!al.dead && !al.out) dot(al.k.pos, '#7fd8ff', 4); for (const mm of this.combat.missiles) dot(mm.pos, mm.owner === 'enemy' ? '#ff9d9d' : '#ffffff', 2.2);
+    if (this.transport) dot(this.transport.k.pos, '#8fe9ff', 5); for (const e of this.combat.enemies) if (e.alive && !e.out && !e.dead && e.m.visible) dot(e.k.pos, e.kind === 'unknown' ? '#ffd84a' : '#ff5a5a', 4.5); for (const al of this.combat.brain.allies) if (!al.dead && !al.out) dot(al.k.pos, '#7fd8ff', 4); for (const rp of this.remotes.values()) if (!rp.crashed) dot(rp.pos, '#9dffb0', 5); for (const mm of this.combat.missiles) dot(mm.pos, mm.owner === 'enemy' ? '#ff9d9d' : '#ffffff', 2.2);
     g.restore(); g.fillStyle = '#7dffb0'; g.beginPath(); g.moveTo(c, c - 8); g.lineTo(c - 6, c + 6); g.lineTo(c + 6, c + 6); g.closePath(); g.fill();
     g.font = `bold ${N * .055}px Rajdhani`; g.textAlign = 'left'; g.fillText(`${range / 1000} km`, 8, N - 8); g.textAlign = 'right'; g.fillText(`HDG ${String(Math.round(att.hdg)).padStart(3, '0')}`, N - 8, 16);
   }
 }
+installMP(Flight);
 export function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }

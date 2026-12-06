@@ -7,6 +7,7 @@ import { World } from './world.js';
 import { buildJet, buildAircraft, spinRotors, GEAR_H } from './aircraft.js';
 import { Flight, esc } from './flight.js';
 import { Input, AXIS_FUNCS, BTN_FUNCS, defaultPadMap } from './input.js';
+import { Net } from './net.js';
 import { Sound } from './audio.js';
 import { JETS, BASES, RANKS, NPCS, MISSION_TYPES, INTL, STAGE_POOLS, HELI_POOLS, ENEMY_TYPES, COMBAT_TYPES, CATS, isHeli, armed, MEDALS, npcRank } from './data.js';
 
@@ -41,14 +42,14 @@ addEventListener('resize', resize);
 
 const world = new World(renderer, scene);
 const input = new Input(canvas, save.settings); const sound = new Sound(); sound.setVol(save.settings.vol);
-const app = { $, save, input, sound, scene, camera, world, hudCv, hudCtx, radar: $('#radar'), radarRange: 40000, banner, debrief, pauseFlight };
+const app = { $, save, input, sound, scene, camera, world, hudCv, hudCtx, radar: $('#radar'), radarRange: 40000, banner, debrief, pauseFlight }; const net = app.net = new Net(app);
 let state = 'loading', flight = null, paused = false, curMission = null, hist = [];
 addEventListener('pointerdown', () => sound.init(), { once: true }); addEventListener('keydown', () => sound.init(), { once: true });
 
 // ---------- 畫面切換 ----------
 function show(id, push = true) { if (push && state !== id && !['loading', 'flight', 'debrief'].includes(state) && id !== 'flight') hist.push(state); state = id; $$('.screen').forEach(s => s.classList.toggle('on', s.id === id || (id === 'pause' && s.id === 'flightUI')));
   input.active = id === 'flight' || id === 'select'; if (id === 'flight') $('#flightUI').classList.add('on'); if (id !== 'flight' && id !== 'pause') hudCtx.clearRect(0, 0, hudCv.width, hudCv.height);
-  const f = { saves: renderSaves, menu: renderMenu, select: renderSelect, map: renderMap, career: renderCareer, settings: renderSettings, controls: renderControls, profile: renderProfile }[id]; f && f(); focusFirst(); }
+  const f = { saves: renderSaves, menu: renderMenu, select: renderSelect, map: renderMap, career: renderCareer, settings: renderSettings, controls: renderControls, profile: renderProfile, room: renderRoom }[id]; f && f(); focusFirst(); }
 function back() { if (state === 'pause') return resume(); const p = hist.pop() || 'menu'; if (p === 'pause' && flight) { state = 'pause'; $$('.screen').forEach(s => s.classList.toggle('on', s.id === 'pause' || s.id === 'flightUI')); return; } show(p === 'flight' || p === 'pause' ? 'menu' : p, false); }
 $$('[data-back]').forEach(b => b.onclick = back);
 let bannerT; function banner(t, sub = '', ms = 2500) { const b = $('#banner'); b.querySelector('b').textContent = t; b.querySelector('span').textContent = sub; b.style.opacity = 1; clearTimeout(bannerT); bannerT = setTimeout(() => b.style.opacity = 0, ms); }
@@ -95,7 +96,7 @@ function renderSelect() {
 }
 $('#jetTabs').onclick = e => { const b = e.target.closest('button'); if (!b) return; selCat = b.dataset.c; sound.click(); renderSelect(); };
 $('#jetCards').onclick = e => { const b = e.target.closest('button'); if (!b) return; save.jet = b.dataset.j; sound.click(); setupShowroom(); renderSelect(); };
-$('#jetOk').onclick = () => { persist(); setupShowroom(); if (selFromProfile || hist.at(-1) === 'menu' && save.pilot && !save.missions) { selFromProfile = false; show('map'); } else back(); };
+$('#jetOk').onclick = () => { persist(); setupShowroom(); net.updateMe(); if (net.active) { show('room'); return; } if (selFromProfile || hist.at(-1) === 'menu' && save.pilot && !save.missions) { selFromProfile = false; show('map'); } else back(); };
 
 // ---------- 地球 ----------
 let gScene, gCam, globe, gData = [], gMarkers = [], gDrag = null, gZoom = 230, missions = [], selM = 0;
@@ -190,11 +191,13 @@ function drawWing(m) { $('#bWingHint').textContent = `（最多 ${m.maxWing} 名
 $('#bWing').onclick = e => { const b = e.target.closest('button'); if (!b) return; const id = b.dataset.n, m = curMission; if (wingSel.includes(id)) wingSel = wingSel.filter(x => x !== id); else if (wingSel.length < m.maxWing) wingSel.push(id); else { wingSel.shift(); wingSel.push(id); } sound.click(); drawWing(m); };
 $('#bBack').onclick = () => show('map');
 $('#bGo').onclick = () => startFlight();
-function startFlight() { const m = Object.assign({}, curMission, { wingmen: wingSel.slice() }); if ((m.check ? m.checkType : m.type) === 'formation' && !m.wingmen.length) m.wingmen = [NPCS[0].id];
+function startFlight(mpM) { if (net.active && !net.host && !mpM) { banner('房主才能選任務', '請等房主出發', 1800); return; }
+  if (mpM) curMission = mpM; if (net.active && net.host) { const order = [...net.players.keys()]; net.inFlight = true; net.emitLobby(); const base = Object.assign({}, curMission, { wingmen: [], check: false, title: `連線任務・${curMission.title.replace(/^升階考核：/, '')}` }); order.forEach((id, i) => { if (id !== net.myId) net.sendTo(id, { t: 'start', m: Object.assign({}, base, { mp: { slot: i } }) }); }); curMission = Object.assign({}, curMission, { mp: { slot: 0 } }); }
+  const m = Object.assign({}, curMission, { wingmen: mpM ? [] : wingSel.slice() }); if ((m.check ? m.checkType : m.type) === 'formation' && !m.wingmen.length) m.wingmen = [NPCS[0].id];
   for (const k in show3) if (show3[k].isObject3D) show3[k].visible = false; if (flight) flight.dispose(); flight = new Flight(app); flight.start(m); paused = false; hist = ['menu', 'map']; show('flight'); }
 function pauseFlight() { paused = true; $('#pauseInfo').textContent = curMission.title; show('pause'); }
 function resume() { paused = false; input.events.length = 0; hist = hist.filter(h => h !== 'pause'); show('flight'); }
-$('#pResume').onclick = resume; $('#pSaves').onclick = () => show('saves'); $('#pRestart').onclick = () => { startFlight(); }; $('#pSet').onclick = () => { show('settings'); };
+$('#pResume').onclick = resume; $('#pSaves').onclick = () => show('saves'); $('#pRestart').onclick = () => { if (net.active) { banner('連線任務無法重新開始', '可以放棄任務後回到房間', 1800); return; } startFlight(); }; $('#pSet').onclick = () => { show('settings'); };
 $('#pAbort').onclick = () => { paused = false; show('flight'); flight.finish(false, '放棄任務'); flight.endT = .01; };
 
 // ---------- 結算與升階 ----------
@@ -231,7 +234,7 @@ function debrief(r) {
 function careerReqHTML() { const r = reqs(); if (!r) return `<p>你已是<b style="color:var(--gold)">空軍王牌飛行員</b>，職涯最高榮譽。</p>`; const nx = RANKS[save.rank + 1];
   return `<p style="margin-top:0">目前：<b style="color:var(--gold)">${RANKS[save.rank].name}</b>　下一階：<b>${nx.name}</b></p><div class="req">${r.map(([k, v, ok, p]) => `<span>${k}<div class="pbar"><i style="width:${Math.min(100, p * 100)}%;background:${ok ? 'var(--hud)' : 'var(--sky)'}"></i></div></span><span class="num ${ok ? 'ok' : 'no'}">${v} ${ok ? '✓' : ''}</span>`).join('')}</div>
   <p style="font-size:14px;margin-bottom:0">${checkReady() ? '<b style="color:var(--gold)">升階考核已開放！</b>到任務中心挑戰考核飛行。' : '條件全部達成後，任務中心會出現升階考核。'}</p>`; }
-$('#dNext').onclick = () => show('map'); $('#dRetry').onclick = () => { if (curMission) openBrief(curMission); };
+$('#dNext').onclick = () => { if (net.active) { net.inFlight = false; if (net.host) net.emitLobby(); show('room'); } else show('map'); }; $('#dRetry').onclick = () => { if (net.active) { show('room'); return; } if (curMission) openBrief(curMission); };
 function renderCareer() { const p = save.pilot; $('#cSub').textContent = p ? `${p.name}「${p.call}」・總任務 ${save.missions}・成功 ${save.success}・擊落 ${save.kills || 0} 架・飛行時數 ${save.hours.toFixed(1)} 小時` : '尚未建立飛行員';
   $('#cReq').innerHTML = careerReqHTML(); $('#cLadder').innerHTML = ladderHTML();
   $('#cNpc').innerHTML = NPCS.map(n => { const s = save.npcs[n.id]; return `<div class="stat" style="grid-template-columns:120px minmax(0,1fr) 40px"><span><i style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${n.color};margin-right:6px"></i>${n.call}・${n.name}</span><div class="pbar"><i style="width:${s.bond}%;background:var(--gold)"></i></div><span class="num">${Math.round(s.bond)}</span></div><div class="muted" style="font-size:12px;margin:-4px 0 8px 18px">${npcRank(s.sorties)}・${n.role}・出勤 ${s.sorties || 0}・擊落 ${s.kills || 0}・技術 ${Math.round(s.skill * 100)}</div>`; }).join('');
@@ -325,10 +328,29 @@ function loop(t) { requestAnimationFrame(loop); const dt = Math.min(.05, (t - la
   if (flight && paused) world.update(0, camera, flight.fm.pos);
   composer.render();
 }
+// ---------- 多人連線房間 ----------
+function chatLine(html) { const b = $('#rChat'); b.insertAdjacentHTML('beforeend', `<div>${html}</div>`); b.scrollTop = 1e9; }
+function renderRoom() { const on = net.active; if (!on && !/github\.io|localhost|127\.0\.0\.1/.test(location.hostname) && !$('#rMsg').textContent) $('#rMsg').textContent = '提醒：多人連線請用 GitHub 網址開啟遊戲（jhou12345600-lang.github.io/sky-guardian），在其他預覽環境可能連不上。'; $('#rIdle').hidden = on; $('#rIn').hidden = !on; $('#rLeave').hidden = !on;
+  if (!on) return; $('#rNum').textContent = net.code; $('#rLink').value = location.origin + location.pathname + '?room=' + net.code; const L = net.host ? { players: [...net.players.values()] } : net.lobby || { players: [] };
+  $('#rCount').textContent = `${L.players.length} / 6`; $('#rPlayers').innerHTML = L.players.map((p, i) => `<div><span class="num">${i + 1}</span><span><b>${esc(p.call)}</b>・${esc(p.name)} <span class="muted" style="font-size:12px">${RANKS[p.rank] ? RANKS[p.rank].name : ''}</span><br><span class="muted" style="font-size:13px">${JETS[p.jet] ? JETS[p.jet].short : p.jet}</span></span><span class="host">${p.host ? '房主' : p.id === net.myId ? '你' : ''}</span></div>`).join('');
+  $('#rGo').hidden = !net.host; $('#rWait').textContent = net.host ? '人到齊後按「選擇任務出發」。' : (net.lobby && net.lobby.inFlight ? '房主正在任務中，等他們回來…' : '等待房主選擇任務出發…'); }
+function ensurePilot() { if (!save.pilot) { save.pilot = { name: '訪客飛行員', call: '訪客' + (10 + Math.floor(Math.random() * 89)) }; persist(); } }
+$('#rCreate').onclick = async () => { ensurePilot(); $('#rMsg').textContent = '建立房間中…'; try { const code = await net.create(); $('#rMsg').textContent = ''; $('#rChat').innerHTML = ''; chatLine(`<i>房間 ${code} 已建立，把邀請連結傳給朋友吧！</i>`); renderRoom(); } catch (e) { $('#rMsg').textContent = e.message; } };
+async function joinRoom(code) { ensurePilot(); code = String(code || '').replace(/\D/g, ''); if (code.length !== 6) { $('#rMsg').textContent = '房號是 6 位數字'; return; } $('#rMsg').textContent = '連線中…'; try { await net.join(code); $('#rMsg').textContent = ''; $('#rChat').innerHTML = ''; chatLine(`<i>已加入房間 ${code}</i>`); renderRoom(); } catch (e) { $('#rMsg').textContent = e.message; renderRoom(); } }
+$('#rJoin').onclick = () => joinRoom($('#rCode').value); $('#rCode').onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') joinRoom($('#rCode').value); };
+$('#rLeave').onclick = () => { net.leave(); chatLine('<i>已離開房間</i>'); renderRoom(); };
+$('#rCopy').onclick = async () => { try { await navigator.clipboard.writeText($('#rLink').value); $('#rMsg').textContent = '邀請連結已複製，貼給朋友就能加入！'; } catch (e) { $('#rLink').select(); $('#rMsg').textContent = '請手動複製上面的連結'; } };
+$('#rJet').onclick = () => { selFromProfile = false; show('select'); }; $('#rGo').onclick = () => show('map');
+const sendChat = () => { const t = $('#rSay').value.trim(); if (!t || !net.active) return; $('#rSay').value = ''; const call = save.pilot ? save.pilot.call : '我'; net.send({ t: 'chat', text: t, call }); chatLine(`<b>${esc(call)}</b>：${esc(t)}`); };
+$('#rSend').onclick = sendChat; $('#rSay').onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') sendChat(); };
+net.listen('lobby', () => { if (state === 'room') renderRoom(); }); net.listen('chat', d => chatLine(`<b>${esc(d.call || net.call(d.id))}</b>：${esc(d.text)}`)); net.listen('sys', d => { chatLine(`<i>${esc(d.text)}</i>`); if (state === 'room') renderRoom(); });
+net.listen('closed', why => { chatLine(`<i>${esc(why || '與房間的連線中斷了')}</i>`); if (state === 'room') renderRoom(); if (!flight) banner('連線中斷', why || '房間已關閉', 2500); });
+net.listen('start', d => { if (flight && state !== 'debrief') return; if (flight) discardFlight(); chatLine('<i>房主出發了！</i>'); net.inFlight = true; startFlight(d.m); });
+net.listen('neterr', e => chatLine(`<i>連線錯誤：${esc(e.type || e.message)}</i>`));
 async function boot() {
   setQuality();
   try { await world.build((p, s) => { $('#loadBar').style.width = (p * 85) + '%'; $('#loadTxt').textContent = s; }); $('#loadTxt').textContent = '繪製世界地圖…'; await buildGlobe(); $('#loadBar').style.width = '100%'; setupShowroom(); }
   catch (e) { $('#loadTxt').textContent = '載入失敗：' + e.message; console.error(e); return; }
-  state = 'menu'; show('menu', false); requestAnimationFrame(loop); window.__app = app; window.__ctl = { show, startFlight, missions: () => missions, gen: () => genMissions(), setMission: (m) => curMission = m, wing: (w) => wingSel = w, get flight() { return flight; }, clear() { if (flight) { flight.dispose(); flight = null; paused = false; setupShowroom(); } } };
+  state = 'menu'; show('menu', false); requestAnimationFrame(loop); const rq = new URLSearchParams(location.search).get('room'); if (rq) { show('room'); $('#rCode').value = rq; joinRoom(rq); } window.__app = app; window.__ctl = { show, startFlight, missions: () => missions, gen: () => genMissions(), setMission: (m) => curMission = m, wing: (w) => wingSel = w, get flight() { return flight; }, clear() { if (flight) { flight.dispose(); flight = null; paused = false; setupShowroom(); } } };
 }
 boot();

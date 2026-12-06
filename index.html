@@ -58,6 +58,8 @@ h3{font-size:17px;margin:0 0 10px}
 label.f{display:block;margin:0 0 12px}label.f span{display:block;font-size:13px;color:var(--mute);margin-bottom:4px}
 input[type=text],select{width:100%;min-height:44px;padding:8px 12px;border-radius:8px;border:1px solid var(--line);background:rgba(0,0,0,.35);color:var(--ink);font:inherit;font-size:16px}
 input[type=range]{width:100%}
+.chatbox{height:230px;overflow-y:auto;padding:10px;border:1px solid var(--line);border-radius:8px;background:rgba(0,0,0,.25);font-size:14px;line-height:1.6}.chatbox b{color:#9dffb0}.chatbox i{color:var(--muted);font-style:normal}
+.rplayers>div{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:10px;align-items:center;padding:8px 12px;border:1px solid var(--line);border-radius:8px;margin-bottom:6px;background:rgba(255,255,255,.03)}.rplayers .host{color:var(--gold);font-size:12px}
 /* 選機 */
 #select .page{background:linear-gradient(0deg,rgba(3,10,22,.92),rgba(3,10,22,.0) 48%),linear-gradient(90deg,rgba(3,10,22,.75),transparent 40%)}
 .jetInfo{position:absolute;left:clamp(18px,3vw,40px);top:110px;width:min(400px,86vw);padding:18px}
@@ -155,6 +157,7 @@ table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:6px 8px;b
 <nav class="mainnav" id="mainnav">
 <button data-go="career-start"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4l13 8-13 8z"/></svg><span id="startLabel">開始生涯</span></button>
 <button data-go="select"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l2 7 8 3-8 1-2 9-2-9-8-1 8-3z"/></svg>選擇戰機</button>
+<button data-go="room"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M2 20c0-3.3 2.7-6 6-6s6 2.7 6 6M14 20c.3-2.6 1.6-4.6 4-4.6 2.3 0 3.6 2 4 4.6"/></svg>多人連線・開房</button>
 <button data-go="saves"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 3h11l3 3v15H5z"/><path d="M8 3v6h8V3M8 21v-7h8v7"/></svg>存檔／讀檔</button>
 <button data-go="career"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-5 15-5 16 0"/></svg>飛行員職涯</button>
 <button data-go="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>遊戲設定</button>
@@ -163,7 +166,7 @@ table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:6px 8px;b
 </nav>
 <div class="pilotCard glass" id="pilotCard"></div>
 <aside class="news glass"><h3>基地公告</h3><ul>
-<li>新機種：F-16 Block 70、F-5E、T-5 勇鷹，以及 AH-64E、AH-1W、OH-58D、UH-60M、CH-47SD、TH-67A、S-70C、MD-500、EC-225 直升機全部可駕駛。</li><li>設計藍圖 V1.0 整合：敵方 AI 自主編隊（長機接替、互相掩護、呼叫增援、撤退）、友軍支援機、七種隨機突發事件、真人語音無線電、駕駛艙震動與穿雲音效、服役履歷與 22 枚勳章。</li><li>空戰升級：從飛行學員起每天都有空戰任務——空戰遭遇（多波增援）、防空攔截（限時擊落敵攻擊機）、敵直升機滲透；無武裝直升機有「緊急脫離」追擊戰。巡邏途中也可能遭敵機從後方伏擊！</li><li>新任務：無人機入侵、緊急升空、偵照、海上吊掛救援、山區後送。</li><li>按 L 自動返航：精準對正跑道、3° 下滑道落地並滑行停妥（直升機降落停機坪）。七座基地含新加入的台東志航基地。</li>
+<li>新機種：F-16 Block 70、F-5E、T-5 勇鷹，以及 AH-64E、AH-1W、OH-58D、UH-60M、CH-47SD、TH-67A、S-70C、MD-500、EC-225 直升機全部可駕駛。</li><li>新功能：多人連線！主選單「多人連線・開房」建立房間，把邀請連結傳給朋友，最多 6 人一起出任務、一起打同一批敵機。</li><li>設計藍圖 V1.0 整合：敵方 AI 自主編隊（長機接替、互相掩護、呼叫增援、撤退）、友軍支援機、七種隨機突發事件、真人語音無線電、駕駛艙震動與穿雲音效、服役履歷與 22 枚勳章。</li><li>空戰升級：從飛行學員起每天都有空戰任務——空戰遭遇（多波增援）、防空攔截（限時擊落敵攻擊機）、敵直升機滲透；無武裝直升機有「緊急脫離」追擊戰。巡邏途中也可能遭敵機從後方伏擊！</li><li>新任務：無人機入侵、緊急升空、偵照、海上吊掛救援、山區後送。</li><li>按 L 自動返航：精準對正跑道、3° 下滑道落地並滑行停妥（直升機降落停機坪）。七座基地含新加入的台東志航基地。</li>
 <li>升階非常緩慢：每一階需完成 8～15 次任務並通過考核飛行。</li>
 <li>國際交流訓練將於後續階段開放，可在世界地圖預覽盟國訓練場。</li></ul></aside>
 <div class="foot"><span><span class="key">↑↓</span>選擇</span><span><span class="key">Enter</span><span class="key">A</span>確定</span><span><span class="key">Esc</span><span class="key">B</span>返回</span></div>
@@ -249,6 +252,17 @@ table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:6px 8px;b
 <tr><td>起落架</td><td>G</td></tr><tr><td>煞車／減速板</td><td>B／Z（按住）</td></tr><tr><td>開火／切換武器</td><td>空白鍵／Y</td></tr><tr><td>視角切換</td><td>C 或 F1–F4（駕駛艙／近距追尾／遠距追尾／電影）</td></tr><tr><td>環顧四周</td><td>拖曳滑鼠、滾輪縮放、Tab 看目標、X 回頭看</td></tr>
 <tr><td>自動追擊／航點／降落</td><td>按住 V／N／L</td></tr><tr><td>隊友指令</td><td>1 保持編隊・2 跟隨・3 協助巡邏・4 協助搜索・5 返回基地・6 緊急支援</td></tr><tr><td>雷達距離</td><td>M</td></tr><tr><td>暫停</td><td>P / Esc</td></tr></table></div></div></div></div>
 
+<div id="room" class="screen"><div class="page"><div class="topbar"><div><h2>多人連線・開房邀朋友</h2><div class="muted">最多 6 人一起出任務：房主選任務，每個人駕駛自己的飛機，一起對付同一批敵機。</div></div><div style="display:flex;gap:8px"><button class="btn ghost" id="rLeave" hidden>離開房間</button><button class="btn ghost" data-back>返回</button></div></div>
+<div class="grid2"><div class="card glass">
+<div id="rIdle"><h3>建立房間</h3><p class="muted" style="font-size:14px">你當房主，會產生 6 位數房號與邀請連結，傳給朋友點開就能加入。</p><button class="btn" id="rCreate">建立房間</button>
+<h3 style="margin-top:24px">加入朋友的房間</h3><div style="display:flex;gap:8px"><input type="text" id="rCode" maxlength="6" inputmode="numeric" placeholder="輸入 6 位數房號"><button class="btn" id="rJoin" style="white-space:nowrap">加入</button></div></div>
+<div id="rIn" hidden><h3>房號 <span class="num" id="rNum" style="font-size:28px;color:var(--gold);letter-spacing:3px"></span></h3>
+<div style="display:flex;gap:8px"><input type="text" id="rLink" readonly><button class="btn ghost" id="rCopy" style="white-space:nowrap">複製邀請連結</button></div>
+<h3 style="margin-top:18px">機組成員 <span class="muted" id="rCount" style="font-size:14px"></span></h3><div id="rPlayers" class="rplayers"></div>
+<div style="display:flex;gap:10px;margin-top:16px;flex-wrap:wrap"><button class="btn ghost" id="rJet">更換座機</button><button class="btn" id="rGo" hidden>選擇任務出發</button></div><div class="muted" id="rWait" style="margin-top:10px;font-size:14px"></div></div>
+<div id="rMsg" style="margin-top:12px;font-size:14px;color:#ffd27a"></div></div>
+<div class="card glass"><h3>房間聊天</h3><div id="rChat" class="chatbox"></div><div style="display:flex;gap:8px;margin-top:8px"><input type="text" id="rSay" maxlength="80" placeholder="輸入訊息，按 Enter 送出"><button class="btn ghost" id="rSend" style="white-space:nowrap">送出</button></div>
+<h3 style="margin-top:18px">怎麼玩</h3><ul class="muted" style="font-size:13px;line-height:1.7;padding-left:18px;margin:0"><li>房主按「選擇任務出發」挑任務，所有人同時從同一座基地起飛。</li><li>敵機、任務目標都以房主的畫面為準；每個人擊落的敵機都會算進自己的戰績。</li><li>隊員畫面上的任務欄會顯示房主目前的目標，房主完成任務後大家各自返航降落。</li><li>綠色倒三角是隊友玩家，雷達上的綠點也是。任務結束後會回到房間，可以繼續下一場。</li><li>連線採用點對點（WebRTC）：少數公司或學校網路可能擋住連線，換手機熱點通常就能連上。</li></ul></div></div></div></div>
 <div id="saves" class="screen"><div class="page"><div class="topbar"><div><h2>存檔／讀檔</h2><div class="muted">保存飛行員職涯：階級、飛行時數、任務紀錄、隊友默契與設定。任務中途存檔只會保存職涯進度，不含飛行中的位置。</div></div><button class="btn ghost" data-back>返回</button></div>
 <div class="grid2"><div class="card glass"><h3>存檔欄位</h3><div id="slotList"></div></div>
 <div class="card glass"><h3>存檔檔案</h3><p class="muted" style="margin-top:0;font-size:14px">把存檔下載成檔案，換電腦或給朋友時可以再讀回來。</p>
