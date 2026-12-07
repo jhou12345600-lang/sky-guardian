@@ -328,6 +328,8 @@ function loop(t) { requestAnimationFrame(loop); const dt = Math.min(.05, (t - la
   if (flight && paused) world.update(0, camera, flight.fm.pos);
   composer.render();
 }
+$('#cmdBar').addEventListener('pointerdown', e => { const b = e.target.closest('span[data-i]'); if (!b || !flight || flight.over) return; e.preventDefault(); e.stopPropagation(); sound.click();
+  if (b.dataset.i === 'rtb') flight.toggleAutoLand(); else flight.command(+b.dataset.i); });
 // ---------- 多人連線房間 ----------
 function chatLine(html) { const b = $('#rChat'); b.insertAdjacentHTML('beforeend', `<div>${html}</div>`); b.scrollTop = 1e9; }
 function renderRoom() { const on = net.active; if (!on && !/github\.io|localhost|127\.0\.0\.1/.test(location.hostname) && !$('#rMsg').textContent) $('#rMsg').textContent = '提醒：多人連線請用 GitHub 網址開啟遊戲（jhou12345600-lang.github.io/sky-guardian），在其他預覽環境可能連不上。'; $('#rIdle').hidden = on; $('#rIn').hidden = !on; $('#rLeave').hidden = !on;

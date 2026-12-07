@@ -809,7 +809,7 @@ export class Flight {
     $('#mTitle').textContent = this.m.title; $('#mObj').innerHTML = this.obj.map((o, i) => `<li class="${o.done ? 'done' : i === this.oi ? 'cur' : ''}">${esc(o.text)}</li>`).join('');
     $('#radioLog').innerHTML = this.radioLog.filter(r => this.t - r.t < 14).map(r => `<div><b style="color:${r.color}">${esc(r.who)}</b>${esc(r.text)}</div>`).join('');
     $('#wingList').innerHTML = this.wing.map(w => `<div><i style="background:${w.d.color}"></i><b>${esc(w.d.call)}</b><span>${esc(w.status)}</span><small>${COMMANDS[w.cmd]}</small></div>`).join('') + [...this.remotes.values()].map(r => `<div><i style="background:#9dffb0"></i><b>${esc(r.call || '隊員')}</b><span>${r.crashed ? '已彈射' : r.onGround ? '地面' : `${Math.round(r.pos.distanceTo(this.fm.pos) / 100) / 10} km`}</span><small>玩家</small></div>`).join('') || '<div class="muted">單機任務</div>';
-    $('#cmdBar').innerHTML = this.wing.length ? COMMANDS.map((c, i) => `<span class="${i === this.cmd ? 'on' : ''}">${i + 1} ${c}</span>`).join('') : '';
+    const cb = (this.wing.length ? COMMANDS.map((c, i) => `<span data-i="${i}" class="${i === this.cmd || (i === 4 && this.autoLand) ? 'on' : ''}">${i + 1} ${i === 4 ? '返回基地（全隊）' : c}</span>`).join('') : `<span data-i="rtb" class="${this.autoLand ? 'on' : ''}">L 自動返回基地</span>`); if (cb !== this.cbHTML) { this.cbHTML = cb; $('#cmdBar').innerHTML = cb; }
     $('#flightHint').style.opacity = this.helpT > 0 ? 1 : 0;
     $('#viewTag').textContent = VIEWN[this.mode] + '・C 切換・滾輪縮放';
     this.drawRadar();

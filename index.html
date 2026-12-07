@@ -105,7 +105,7 @@ ol.obj{margin:6px 0 0;padding-left:22px}ol.obj li{margin:3px 0}
 #wingList div{display:grid;grid-template-columns:12px 44px minmax(0,1fr) auto;gap:6px;align-items:center;padding:2px 0}#wingList i{width:9px;height:9px;border-radius:50%}#wingList div.muted{display:block}#wingList small{color:var(--mute)}
 #radar{position:absolute;right:16px;top:16px;width:210px;height:210px;border-radius:50%;border:1px solid rgba(90,255,160,.35);box-shadow:0 0 20px rgba(0,0,0,.4)}
 #cmdBar{position:absolute;left:50%;transform:translateX(-50%);bottom:16px;display:flex;gap:4px;flex-wrap:wrap;justify-content:center;max-width:60vw;font-size:13px}
-#cmdBar span{background:rgba(4,14,28,.6);padding:4px 10px;border-radius:4px;color:#c3d3e3}#cmdBar span.on{background:rgba(47,140,255,.85);color:#fff}
+#cmdBar span{background:rgba(4,14,28,.6);padding:5px 11px;border-radius:4px;color:#c3d3e3;pointer-events:auto;cursor:pointer;user-select:none}#cmdBar span:hover{background:rgba(47,140,255,.55);color:#fff}#cmdBar span.on{background:rgba(47,140,255,.85);color:#fff}
 #viewTag{position:absolute;right:18px;bottom:18px;font-size:13px;background:rgba(4,14,28,.55);padding:4px 10px;border-radius:4px}
 #flightHint{position:absolute;right:16px;top:240px;width:230px;font-size:12.5px;background:rgba(4,14,28,.6);border-radius:6px;padding:8px 10px;transition:opacity .6s;line-height:1.8}
 #banner{position:fixed;left:50%;top:20vh;transform:translateX(-50%);text-align:center;pointer-events:none;opacity:0;transition:opacity .3s;text-shadow:0 2px 12px rgba(0,0,0,.8);z-index:8}
