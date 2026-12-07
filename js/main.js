@@ -163,6 +163,7 @@ function genMissions() {
     uav: [nt, ['clear', 'cloudy'], 2], scramble: [nt, ['clear', 'cloudy'], 1], recon: [['day', 'dawn', 'dusk'], ['clear', 'cloudy'], 1], sar: [['day', 'dawn', 'dusk'], ['clear', 'cloudy'], 1], medevac: [['day', 'dusk', 'dawn'], ['clear', 'cloudy'], 1], hinf: [['day', 'dusk', 'dawn'], ['clear', 'cloudy'], 2], dogfight: [nt, ['clear', 'cloudy'], 2], defend: [nt, ['clear', 'cloudy'], 2], evade: [['day', 'dusk', 'dawn'], ['clear', 'cloudy'], 1] };
   const out = types.map((t, i) => { const [ts, ws, mw] = conf[t]; const base = R() < .6 ? home : pick(Object.keys(BASES)); const T = MISSION_TYPES[t];
     return { id: `${save.day}-${i}`, type: t, base, time: pick(ts), weather: pick(ws), maxWing: mw, title: `${T.name}・${BASES[base].name}`, desc: T.desc + (TEMP_ENEMY.includes(t) ? (A ? '（任務中可能遭遇敵機伏擊或不明機）' : '（任務中可能出現不明機或無人機）') : ''), xp: 60 + save.rank * 15 + i * 10 + (T.enemy ? 20 : 0) + (T.combat ? 25 : 0) }; });
+  if (A) ['gauntlet', 'ace'].forEach((t, j) => { const T = MISSION_TYPES[t]; out.push({ id: `${save.day}-c${j}`, type: t, base: home, time: pick(['day', 'dusk', 'dawn']), weather: pick(['clear', 'cloudy']), maxWing: t === 'ace' ? 1 : 2, title: `⚔ 空戰挑戰・${T.name}`, desc: T.desc, xp: 130 + save.rank * 20 + j * 30, challenge: true }); }); // 每天固定的刺激空戰挑戰
   if (checkReady()) { const nx = RANKS[save.rank + 1]; out.unshift({ id: 'chk' + save.day, type: 'check', checkType: save.rank >= 2 ? 'patrol' : 'pattern', check: true, base: home, time: 'day', weather: save.rank >= 4 ? 'cloudy' : 'clear', maxWing: save.rank >= 3 ? 2 : 1,
     title: `升階考核：${nx.name}`, desc: `通過本次考核飛行（總評 80 分以上且安全落地），即可晉升為「${nx.name}」。`, xp: 300 }); }
   return out;
@@ -171,7 +172,7 @@ function renderMap() { missions = genMissions(); selM = Math.min(selM, missions.
   $('#mapLegend').innerHTML = `<div style="margin-bottom:6px"><span class="tag" style="background:#e8c16a;color:#1b1300">台灣</span> 本階段飛行區域：6 座空軍基地</div>` + INTL.map(b => `<div class="muted" style="font-size:13px">🔒 ${b.name}（${b.region}）— 國際交流，需「${RANKS[b.open].name}」並於後續階段開放</div>`).join('');
   drawMList(); }
 function drawMList() { $('#mList').innerHTML = missions.map((m, i) => { const T = m.check ? { name: '考核' } : MISSION_TYPES[m.type];
-  return `<button data-i="${i}" class="${i === selM ? 'sel' : ''}"><div class="tt"><span>${m.check ? '<span class="tag chk">考核</span>' : ''}${esc(m.title)}</span></div><div class="meta">${TIME[m.time]}・${WX[m.weather]}・隊友上限 ${m.maxWing}・經驗 +${m.xp}</div></button>`; }).join('');
+  return `<button data-i="${i}" class="${i === selM ? 'sel' : ''}"><div class="tt"><span>${m.check ? '<span class="tag chk">考核</span>' : ''}${m.challenge ? '<span class="tag chk" style="background:#c0392b;color:#fff">刺激空戰</span>' : ''}${esc(m.title)}</span></div><div class="meta">${TIME[m.time]}・${WX[m.weather]}・隊友上限 ${m.maxWing}・經驗 +${m.xp}</div></button>`; }).join('');
   const m = missions[selM]; if (!m) return; $('#mDetail').innerHTML = `<p style="margin:0;font-size:14px">${esc(m.desc)}</p>`; }
 $('#mList').onclick = e => { const b = e.target.closest('button'); if (!b) return; selM = +b.dataset.i; sound.click(); drawMList(); };
 $('#mAccept').onclick = () => { curMission = missions[selM]; openBrief(curMission); };
@@ -209,7 +210,7 @@ function debrief(r) {
   const T = r.team || {}, st = S.stats = S.stats || {}; st.byType = st.byType || {}; st.jets = st.jets || []; S.medals = S.medals || {};
   if (r.ok) { st.byType[m.type] = (st.byType[m.type] || 0) + 1; if (!st.jets.includes(S.jet)) st.jets.push(S.jet); if (T.heli) st.heli = (st.heli || 0) + 1; if (['sar', 'rescue', 'medevac'].includes(m.type)) st.rescue = (st.rescue || 0) + 1; if (m.time === 'night') st.night = (st.night || 0) + 1; if (m.weather === 'storm') st.storm = (st.storm || 0) + 1; if (T.emergency) st.emergency = (st.emergency || 0) + 1; }
   st.streak = r.ok && !r.crashed && r.safety >= 90 ? (st.streak || 0) + 1 : 0; st.bestStreak = Math.max(st.bestStreak || 0, st.streak); if (T.perfect) st.perfect = (st.perfect || 0) + 1; st.maxKills = Math.max(st.maxKills || 0, m.type === 'drill' ? 0 : r.kills);
-  st.wingSaved = (st.wingSaved || 0) + (T.wingSaved || 0); st.alliesSaved = (st.alliesSaved || 0) + (T.alliesSaved || 0); st.events = (st.events || 0) + (T.events || []).length; st.withdrawn = (st.withdrawn || 0) + (T.withdrawn || 0);
+  st.wingSaved = (st.wingSaved || 0) + (T.wingSaved || 0); st.alliesSaved = (st.alliesSaved || 0) + (T.alliesSaved || 0); st.events = (st.events || 0) + (T.events || []).length; st.withdrawn = (st.withdrawn || 0) + (T.withdrawn || 0); st.aceKills = (st.aceKills || 0) + (T.aceKills || 0); st.dodged = (st.dodged || 0) + (T.dodged || 0); st.killStreak = Math.max(st.killStreak || 0, T.streak || 0);
   for (const w of r.wing) { const sv = S.npcs[w.id]; if (sv) sv.kills = (sv.kills || 0) + (w.kills || 0); }
   const newMedals = MEDALS.filter(x => !S.medals[x.id] && x.test(S)); for (const x of newMedals) S.medals[x.id] = S.day;
   S.history.unshift({ d: S.day, t: m.title, ok: r.ok, total: r.total, h: +r.hours.toFixed(1), k: r.kills || 0, ev: (T.events || []).length }); S.history = S.history.slice(0, 30); S.day++; persist();
@@ -222,7 +223,7 @@ function debrief(r) {
   if (r.vs !== null) notes.push(`著陸下降率 ${r.vs.toFixed(1)} m/s`); if (r.kills) notes.push(`${m.type === 'drill' ? '判定擊落' : '擊落'} ${r.kills} 架${r.msl ? `・發射飛彈 ${r.msl} 枚` : ''}`); if (r.roe) notes.push('<b style="color:#ffb4a8">違反交戰規則：不可對未表明敵意的不明機開火。</b>'); if (r.wingShot) notes.push(`隊友被擊落 ${r.wingShot} 架（已彈射逃生）`);
   const EVN = { weather: '天候突變', failure: '飛行設備異常', retask: '任務臨時變更', lostWing: '隊友失去聯絡', encounter: '空中相遇', allyHelp: '友軍需要協助', nightEnc: '夜間遭遇' };
   if (T.events && T.events.length) notes.push(`突發事件：${T.events.map(e => EVN[e] || e).join('、')}`);
-  const tm = []; if (T.wingKills) tm.push(`隊友擊落 ${T.wingKills}`); if (T.allyKills) tm.push(`友軍支援機擊落 ${T.allyKills}`); if (T.withdrawn) tm.push(`逼退敵機 ${T.withdrawn}`); if (T.alliesSaved) tm.push(`救下友軍 ${T.alliesSaved}`); if (T.alliesLost) tm.push(`友軍損失 ${T.alliesLost}`); if (T.wingSaved) tm.push('找回失聯隊友'); if (tm.length) notes.push(`團隊戰果：${tm.join('・')}`);
+  const tm = []; if (T.wingKills) tm.push(`隊友擊落 ${T.wingKills}`); if (T.allyKills) tm.push(`友軍支援機擊落 ${T.allyKills}`); if (T.withdrawn) tm.push(`逼退敵機 ${T.withdrawn}`); if (T.alliesSaved) tm.push(`救下友軍 ${T.alliesSaved}`); if (T.alliesLost) tm.push(`友軍損失 ${T.alliesLost}`); if (T.wingSaved) tm.push('找回失聯隊友'); if (tm.length) notes.push(`團隊戰果：${tm.join('・')}`); const cx = []; if (T.waves) cx.push(`死守波次 ${T.waves[0]}/${T.waves[1]}`); if (T.aceKills) cx.push('擊落敵方王牌'); if (T.streak >= 2) cx.push(`最高連續擊落 ${T.streak}`); if (T.dodged) cx.push(`閃避敵方飛彈 ${T.dodged} 枚`); if (cx.length) notes.push(`<b style="color:#ff9d8f">空戰亮點：${cx.join('・')}</b>`);
   for (const x of newMedals) notes.push(`<b style="color:var(--gold)">獲頒勳章 ${x.icon} ${x.name}</b>：${x.desc}`);
   for (const p of r.pen) notes.push(`扣分：${p.why}${p.c > 1 ? ` ×${p.c}` : ''}`);
   for (const w of r.wing) { const d = NPCS.find(n => n.id === w.id); notes.push(`<span style="color:${d.color}">${d.call}</span>：默契 ${Math.round(save.npcs[w.id].bond)}${w.kills ? `・命中 ${w.kills}` : ''}${r.ok ? `・「${d.lines.good}」` : ''}`); }
@@ -323,7 +324,7 @@ function loop(t) { requestAnimationFrame(loop); const dt = Math.min(.05, (t - la
   menuPad(dt);
   if (state === 'map') { updateGlobe(dt); renderer.render(gScene, gCam); return; }
   if (state === 'controls') updateControls();
-  if ((state === 'flight') && flight && !paused) flight.update(dt);
+  if ((state === 'flight') && flight && !paused) { const sk = flight.slowmo > 0 && !net.inFlight ? .3 : 1; if (flight.slowmo > 0) flight.slowmo -= dt; flight.update(dt * sk); } // 擊落瞬間短暫慢動作
   else if (!flight) updateShowroom(dt);
   if (flight && paused) world.update(0, camera, flight.fm.pos);
   composer.render();

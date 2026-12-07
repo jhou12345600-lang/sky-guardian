@@ -168,6 +168,8 @@ export const MISSION_TYPES = {
   intercept: { name: '攔截驅離', minRank: 2, icon: '⚠', enemy: true, desc: '不明機接近防空識別區。前往攔截、伴飛監控將其驅離；若對方轉為敵對則允許開火。' },
   hinf: { name: '敵直升機滲透', minRank: 0, icon: '✈', enemy: true, combat: true, heli: true, armed: true, desc: '敵方直升機低空滲透海岸，以機砲或飛彈擊落全部目標。' },
   cap: { name: '空中戰鬥巡邏', minRank: 4, icon: '✈', enemy: true, combat: true, desc: '敵機進入空域，與隊友協同以機槍或飛彈擊落全部敵機。' },
+  gauntlet: { name: '空域死守', minRank: 0, icon: '☄', enemy: true, combat: true, armed: true, desc: '一波接一波的敵機從四面八方撲來，互射飛彈與機槍！撐過全部波次，波次之間加油機會補充彈藥燃油，最後一波敵方王牌親自出擊。' },
+  ace: { name: '王牌對決', minRank: 0, icon: '☠', enemy: true, combat: true, armed: true, desc: '敵方王牌指名挑戰！他會遠距離正面發射飛彈、放熱焰彈、死咬你的六點鐘。側飛（與飛彈成 90°）或大 G 急轉甩飛彈，把他打下來！' },
   escort: { name: '護航任務', minRank: 4, icon: '⛨', desc: '陪同運輸機飛完全程，保持在 3 公里內。' },
 };
 export const ENEMY_TYPES = Object.keys(MISSION_TYPES).filter(k => MISSION_TYPES[k].enemy);
@@ -219,6 +221,10 @@ export const MEDALS = [
   { id: 'ace', icon: '♠', name: '王牌飛行員', desc: '累計擊落 5 架', test: S => (S.kills || 0) >= 5 },
   { id: 'ace2', icon: '♠♠', name: '雙料王牌', desc: '累計擊落 10 架', test: S => (S.kills || 0) >= 10 },
   { id: 'triple', icon: '⚡', name: '一戰三殺', desc: '單一任務擊落 3 架以上', test: S => (st(S).maxKills || 0) >= 3 },
+  { id: 'aceSlayer', icon: '☠', name: '王牌殺手', desc: '擊落敵方王牌', test: S => (st(S).aceKills || 0) >= 1 },
+  { id: 'gauntlet', icon: '☄', name: '空域死守', desc: '撐過空域死守全部波次', test: S => ((st(S).byType || {}).gauntlet || 0) >= 1 },
+  { id: 'dodger', icon: '〰', name: '飛彈剋星', desc: '累計閃避敵方飛彈 10 枚', test: S => (st(S).dodged || 0) >= 10 },
+  { id: 'streak4', icon: '🔥', name: '殺戮狂潮', desc: '12 秒內連續擊落 4 架', test: S => (st(S).killStreak || 0) >= 4 },
   { id: 'guard', icon: '⛊', name: '守護天空', desc: '防空攔截成功 3 次', test: S => ((st(S).byType || {}).defend || 0) >= 3 },
   { id: 'safe', icon: '🛡', name: '飛安模範', desc: '連續 20 次安全完成任務', test: S => (st(S).bestStreak || 0) >= 20 },
   { id: 'land', icon: '🎯', name: '精準降落', desc: '完美降落 10 次', test: S => (st(S).perfect || 0) >= 10 },

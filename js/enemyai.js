@@ -51,12 +51,13 @@ export class EnemyBrain {
       if (g.mission === 'recon' && g.state === 'transit' && Math.hypot(g.goal.x - c.x, g.goal.z - c.z) < 3000) { g.loiter += .6; if (g.loiter > 25 && !g.reconDone) { g.reconDone = true; this.radio(g, '偵照完成，脫離！', true); fl.onEnemyRecon && fl.onEnemyRecon(g); g.state = 'withdraw'; continue; } }
       // 主動搜索：雷達發現我方就轉為交戰；巡邏／掃蕩任務會主動找上門
       if (g.state === 'transit') {
-        if (near && nd < g.detect && g.mission !== 'strike' && g.mission !== 'recon') { g.state = 'engage'; this.radio(g, pick(['發現目標！全隊散開攻擊！', '雷達接觸，準備接戰！', '看到他們了，二號跟上，咬住他們！']), true); }
+        if (near && nd < g.detect && g.mission !== 'strike' && g.mission !== 'recon') { g.state = 'engage'; const fk = !g.drill && alive.length >= 2 && Math.random() < .3 + this.cb.rank * .07; g.flankT = fk ? 8 : 0; this.radio(g, fk ? pick(['二號從左翼、三號從右翼，包夾他！', '分兩邊包抄，別讓他跑了！']) : pick(['發現目標！全隊散開攻擊！', '雷達接觸，準備接戰！', '看到他們了，二號跟上，咬住他們！']), true); if (fk && near.isPlayer) fl.say('天眼', '注意！敵機分成兩路，想從側翼包夾你！', '#ff9d9d'); }
         else if (near && g.mission === 'recon' && nd < 6000) { g.state = 'engage'; this.radio(g, '被發現了！先甩掉他們！', true); }
         else if (g.mission === 'sweep' || g.mission === 'hunt' || g.mission === 'drill') { if (near && nd < 45000) g.goal.copy(near.pos); }
         else if (g.mission === 'escort' && g.protect) { const p = g.protect.find(e => !e.dead && !e.out); if (p) g.goal.copy(p.k.pos); if (near && g.protect.some(s => !s.dead && !s.out && s.k.pos.distanceTo(near.pos) < 9000)) { g.state = 'engage'; this.radio(g, '敵機接近攻擊機！攔住他們！', true); } }
       } else if (g.state === 'engage' && (!near || nd > 30000)) { g.state = 'transit'; this.radio(g, '丟失目標，重新集結。'); }
       // 指派命令
+      if (g.flankT > 0) g.flankT -= .65;
       for (const e of alive) {
         if (g.state === 'transit') { e.order = e.role === 'lead' ? { mode: 'transit', goal: g.goal } : { mode: 'cover' }; continue; }
         if (e.strike && !e.engaged) continue;
@@ -68,7 +69,8 @@ export class EnemyBrain {
         if (help && (e.role === 'wing' || Math.random() < .4)) { if (e.order.tgtKey !== help.key) { e.order = { mode: 'attack', tgt: help, tgtKey: help.key }; if (Math.random() < .6) this.radio(g, `${e.lead === e ? '僚機' : '長機'}，你後面有敵機，我來掩護！`); } else e.order.tgt = help; continue; }
         // 目標分配：長機選威脅最大的，僚機與長機攻擊同一目標或分散
         let best = null, bs = 1e9; for (const b of blues) { let s = b.pos.distanceTo(e.k.pos) / 1000; if (b.transport) s -= g.mission === 'strike' || g.mission === 'hunt' ? 12 : 4; if (b.isPlayer) s -= 2; const takers = alive.filter(o => o !== e && o.order.tgtKey === b.key).length; s += takers * (e.role === 'wing' ? -1.5 : 3); if (s < bs) { bs = s; best = b; } }
-        if (best) e.order = { mode: 'attack', tgt: best, tgtKey: best.key }; else e.order = { mode: 'transit', goal: g.goal };
+        if (best && g.flankT > 0 && e.role === 'wing' && best.pos.distanceTo(e.k.pos) > 2500) e.order = { mode: 'flank', tgt: best, tgtKey: best.key, side: e.slot % 2 ? 1 : -1 };
+        else if (best) e.order = { mode: 'attack', tgt: best, tgtKey: best.key }; else e.order = { mode: 'transit', goal: g.goal };
       }
     }
     this.updateAllies(dt, blues);
