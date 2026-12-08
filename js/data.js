@@ -209,8 +209,8 @@ export const HELI_POOLS = [
   ['hinf', 'uav', 'sar', 'medevac', 'night', 'recon', 'dogfight', 'evade'],
 ];
 // 敵機難度隨階級提升：數量、技術、飛彈、增援波數
-export const threatLevel = r => ({ n: 1 + (r >= 3 ? 1 : 0) + (r >= 6 ? 1 : 0), waves: r < 1 ? 1 + (Math.random() < .35 ? 1 : 0) : r < 4 ? 2 : 3, skill: .3 + r * .065, msl: r < 1 ? 0 : r < 3 ? 1 : 2 });
-export const hostileChance = r => r < 1 ? .12 : r < 2 ? .16 : r < 3 ? .22 : r < 4 ? .28 : r < 6 ? .36 : .5;
+export const threatLevel = r => ({ n: 1 + (r >= 3 ? 1 : 0) + (r >= 6 ? 1 : 0), waves: r < 1 ? 1 + (Math.random() < .35 ? 1 : 0) : r < 4 ? 2 : 3, skill: .42 + r * .055, msl: r < 1 ? 1 : r < 3 ? 2 : 3 }); // 每個等級的敵機都會帶飛彈
+export const hostileChance = r => r < 1 ? .25 : r < 2 ? .3 : r < 3 ? .35 : r < 4 ? .4 : r < 6 ? .45 : .55;
 
 // ---------- 勳章與成就（遊戲內虛構獎章）----------
 const st = S => S.stats || {};

@@ -68,7 +68,7 @@ export class EnemyBrain {
         let help = null; for (const m of alive) if (m !== e) for (const b of blues) { const rel = m.k.pos.clone().sub(b.pos); if (rel.length() < 2500 && b.fwd.dot(rel.normalize()) > .8) { help = b; break; } }
         if (help && (e.role === 'wing' || Math.random() < .4)) { if (e.order.tgtKey !== help.key) { e.order = { mode: 'attack', tgt: help, tgtKey: help.key }; if (Math.random() < .6) this.radio(g, `${e.lead === e ? '僚機' : '長機'}，你後面有敵機，我來掩護！`); } else e.order.tgt = help; continue; }
         // 目標分配：長機選威脅最大的，僚機與長機攻擊同一目標或分散
-        let best = null, bs = 1e9; for (const b of blues) { let s = b.pos.distanceTo(e.k.pos) / 1000; if (b.transport) s -= g.mission === 'strike' || g.mission === 'hunt' ? 12 : 4; if (b.isPlayer) s -= 2; const takers = alive.filter(o => o !== e && o.order.tgtKey === b.key).length; s += takers * (e.role === 'wing' ? -1.5 : 3); if (s < bs) { bs = s; best = b; } }
+        let best = null, bs = 1e9; for (const b of blues) { let s = b.pos.distanceTo(e.k.pos) / 1000; if (b.transport) s -= g.mission === 'strike' || g.mission === 'hunt' ? 12 : 4; if (b.isPlayer) s -= e.role === 'lead' ? 8 : 5; const takers = alive.filter(o => o !== e && o.order.tgtKey === b.key).length; s += takers * (e.role === 'wing' ? -1.5 : 3); if (s < bs) { bs = s; best = b; } }
         if (best && g.flankT > 0 && e.role === 'wing' && best.pos.distanceTo(e.k.pos) > 2500) e.order = { mode: 'flank', tgt: best, tgtKey: best.key, side: e.slot % 2 ? 1 : -1 };
         else if (best) e.order = { mode: 'attack', tgt: best, tgtKey: best.key }; else e.order = { mode: 'transit', goal: g.goal };
       }

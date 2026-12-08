@@ -218,8 +218,9 @@ export class KinAircraft {
     const want = dv.clone(); if (want.lengthSq() < 1e-6) want.copy(this.vel); want.normalize();
     if (world) { const ahead = this.pos.clone().addScaledVector(this.vel, 8); const gh = Math.max(world.heightAt(ahead.x, ahead.z), world.heightAt(this.pos.x, this.pos.z), 0);
       if (this.pos.y < gh + 220) { want.y = Math.max(want.y, .35); want.normalize(); } }
+    { const vd = this.vel.clone().normalize(); if (vd.dot(want) < -.9) { if (!this.revSide) this.revSide = Math.random() < .5 ? -1 : 1; const side = new THREE.Vector3(-vd.z, 0, vd.x); if (side.lengthSq() < 1e-4) side.set(1, 0, 0); want.copy(side.normalize().multiplyScalar(this.revSide)).add(new THREE.Vector3(0, want.y, 0)).normalize(); } else this.revSide = 0; } // 目標正後方時選一邊迴轉，避免卡死直飛
     const vdir = this.vel.clone().normalize(); const ang = Math.acos(Math.max(-1, Math.min(1, vdir.dot(want)))); const wmax = maxG * 9.81 / ns; const k = ang > 1e-4 ? Math.min(1, wmax * dt / ang) : 1;
-    const nd = vdir.clone().lerp(want, k).normalize(); if (nd.y > .75) { nd.y = .75; nd.normalize(); } if (nd.y < -.65) { nd.y = -.65; nd.normalize(); }
+    const ax = vdir.clone().cross(want); const nd = k >= 1 || ax.lengthSq() < 1e-10 ? (k >= 1 ? want.clone() : vdir.clone().lerp(want, k).normalize()) : vdir.clone().applyAxisAngle(ax.normalize(), Math.min(ang, wmax * dt)); // 以固定角速度旋轉（大角度也能全力轉彎） if (nd.y > .75) { nd.y = .75; nd.normalize(); } if (nd.y < -.65) { nd.y = -.65; nd.normalize(); }
     const acc = nd.clone().multiplyScalar(ns).sub(this.vel).divideScalar(Math.max(dt, 1e-3));
     this.vel.copy(nd).multiplyScalar(ns); this.pos.addScaledVector(this.vel, dt); this.orient(acc, dt);
   }
